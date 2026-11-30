@@ -1,21 +1,18 @@
-subroutine R_STEOM_graph(model,n,no,m,cap,nb,tol,eps,om,v,eri,target,wantS,wantT,trip,singShift)
+subroutine R_STEOM_jojo(n,no,m,cap,nb,eps,om,v,target,wantS,wantT,fullSize,trip,singShift,couplings)
 ! Finite Fock-space evaluation of the normal-ordered STEOM exponential.
-! Orbitals in this routine are local to the active space. ERIs use physicists' order.
+! The occupied rows multiply boson annihilation and the virtual rows multiply creation.
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   implicit none
-  character(*),intent(in) :: model
-  integer,intent(in) :: n,no,m,cap,nb
+  integer,intent(in) :: n,no,m,cap,nb,fullSize
   logical,intent(in) :: wantS,wantT
-  double precision,intent(in) :: tol,eps(n),om(m),v(n,n,m),eri(n,n,n,n),target(n*m,n)
+  double precision,intent(in) :: eps(n),om(m),v(n,n,m),target(n*m,n)
   double precision,intent(out) :: trip(m,m),singShift(merge(m,0,wantS),merge(m,0,wantS))
-  integer :: neighbor(m),ne,dim,ref,mu,k,stage,it,info,i,a,ia,spin,d1,z
+  double precision,intent(out) :: couplings(fullSize,fullSize,2,2)
+  integer :: neighbor(m),ne,dim,ref,mu,k,info,i,a,ia,spin,d1,z
   integer,allocatable :: occ(:,:),up(:,:),last(:),piv(:)
-  double precision,allocatable :: U(:,:),lu(:,:),ham(:,:),gcols(:,:),states(:,:),probes(:,:)
-  double precision,allocatable :: x(:,:),trial(:,:),res(:,:),nextRes(:,:)
-  double precision :: alpha,err,energy0,sign1
-  logical :: directGW,ok
+  double precision,allocatable :: U(:,:),lu(:,:),ham(:,:),gcols(:,:),states(:,:)
+  double precision :: energy0,sign1
 
-  directGW=model=='Johannes'
   ne=4**n
   dim=ne*nb
   allocate(occ(m,nb),up(m,nb),last(nb))
@@ -48,15 +45,10 @@ subroutine R_STEOM_graph(model,n,no,m,cap,nb,tol,eps,om,v,eri,target,wantS,wantT
   end do
   ref=2**(2*no)-1
   allocate(U(dim,dim),lu(dim,dim),piv(dim))
-  write(*,'(3A,I0,A,I0)') '  ',trim(model),' Fock dimension = ',dim,', total boson cutoff = ',cap
-  if(directGW) then
-    ! Equations (16), (26)-(27): use the charged graph as the coefficients of S.
-    call normal_U(target)
-    lu=U
-    if(.not.factor(lu,piv)) error stop 'Singular Johannes normal-ordered exponential'
-  else
-    call match_graph()
-  end if
+  write(*,'(A,I0,A,I0)') '  jojo Fock dimension = ',dim,', total boson cutoff = ',cap
+  call normal_U(target)
+  lu=U
+  if(.not.factor(lu,piv)) error stop 'Singular jojo normal-ordered exponential'
   allocate(ham(dim,dim))
   call build_hamiltonian()
   allocate(states(dim,1+m*(merge(1,0,wantS)+merge(1,0,wantT))))
@@ -82,41 +74,51 @@ subroutine R_STEOM_graph(model,n,no,m,cap,nb,tol,eps,om,v,eri,target,wantS,wantT
   gcols=matmul(ham,states)
   energy0=gcols(ref+1,1)
   gcols=gcols-energy0*states
-  write(*,'(A,ES12.4)') '  '//trim(model)//' reference residual (Eh) = ',norm2(gcols(:,1))
+  write(*,'(A,ES12.4)') '  jojo reference residual (Eh) = ',norm2(gcols(:,1))
   trip=0d0
   if(wantT) trip=matmul(transpose(states(:,2:1+m)),gcols(:,2:1+m))
   if(wantS) then
     k=2+merge(m,0,wantT)
     singShift=matmul(transpose(states(:,k:)),gcols(:,k:))-trip
   end if
+  couplings=0d0
+  if(fullSize>0) then
+    if(wantS) call pair_blocks(1)
+    if(wantT) call pair_blocks(2)
+  end if
 contains
-  subroutine match_graph()
-    allocate(x(n*m,n),trial(n*m,n),res(n*m,n),nextRes(n*m,n))
-    x=0d0
-    ! The derivative of Y X^{-1} at the origin is the identity. Track that
-    ! local branch with damped defect correction, enforcing the actual graph error.
-    do stage=1,4
-      call graph_residual(x,stage,res,ok)
-      if(.not.ok) error stop 'Singular graphGW transformation on continuation branch'
-      do it=1,120
-        err=norm2(res)
-        if(err<=tol) exit
-        alpha=1d0
-        do
-          trial=x-alpha*res
-          call graph_residual(trial,stage,nextRes,ok)
-          if(ok) then
-            if(norm2(nextRes)<err) exit
-          end if
-          alpha=alpha/2
-          if(alpha<1d-6) error stop 'graphGW matching stalled on continuation branch'
+  subroutine pair_blocks(manifold)
+    integer,intent(in) :: manifold
+    integer :: u,w,s1,s2,det,first
+    double precision :: phase,firstPhase
+    ! Contract both the reference column and the reference row of G with
+    ! normalized spin-adapted double excitations Q_u^dag Q_w^dag |HF>.
+    do w=1,m
+      do u=1,w
+        do s2=0,1
+          first=ref
+          firstPhase=0.5d0
+          call excite(first,w,s2,firstPhase)
+          do s1=0,1
+            det=first
+            phase=firstPhase
+            if(manifold==2) phase=phase*(-1)**(s1+s2)
+            call excite(det,u,s1,phase)
+            couplings(u,w,1,manifold)=couplings(u,w,1,manifold)+phase*ham(det+1,ref+1)
+            couplings(u,w,2,manifold)=couplings(u,w,2,manifold)+phase*ham(ref+1,det+1)
+          end do
         end do
-        x=trial
-        res=nextRes
+        couplings(w,u,:,manifold)=couplings(u,w,:,manifold)
       end do
-      if(norm2(res)>tol) error stop 'graphGW graph tolerance not reached'
     end do
-    write(*,'(A,ES12.4)') '  graphGW norm of Y X^{-1} - C = ',norm2(res)
+  end subroutine
+
+  subroutine excite(det,pair,s,phase)
+    integer,intent(inout) :: det
+    integer,intent(in) :: pair,s
+    double precision,intent(inout) :: phase
+    call field(det,2*((pair-1)/(n-no))+s,.false.,phase)
+    call field(det,2*(no+mod(pair-1,n-no))+s,.true.,phase)
   end subroutine
 
   subroutine field(det,orb,create,sgn)
@@ -162,7 +164,7 @@ contains
         end do
       end do
     end do
-    write(*,'(A,ES12.4)') '  '//trim(model)//' projected charged QP residual (Eh) = ',sqrt(weight)
+    write(*,'(A,ES12.4)') '  jojo projected charged QP residual (Eh) = ',sqrt(weight)
   end subroutine
 
   subroutine normal_U(coeff)
@@ -188,10 +190,6 @@ contains
             h=coeff((row-1)*m+mode,col)
             if(row>no) Acoef=h
             if(row<=no) Bcoef=h
-            if(.not.directGW) then
-              if(max(row,col)<=no) Acoef=-coeff((col-1)*m+mode,row)
-              if(min(row,col)>no) Bcoef=-coeff((col-1)*m+mode,row)
-            end if
             if(Acoef==0d0 .and. Bcoef==0d0) cycle
             do s=0,1
               do r=0,ne-1
@@ -251,87 +249,9 @@ contains
     factor=status==0 .and. rcond>epsilon(1d0)*order
   end function
 
-  subroutine graph_residual(coeff,step,error,valid)
-    double precision,intent(in) :: coeff(n*m,n)
-    integer,intent(in) :: step
-    double precision,intent(out) :: error(n*m,n)
-    logical,intent(out) :: valid
-    integer :: j,b,orb,mode,k,row,level,det,dest,status,physPiv(n)
-    double precision :: phase,spec,physical(n,n),aux(n,n*m),applied(dim)
-    valid=.false.
-    call normal_U(coeff)
-    lu=U
-    if(.not.factor(lu,piv)) return
-    if(.not.allocated(probes)) allocate(probes(dim,1+no*(m+1)))
-    probes=0d0
-    probes(ref+1,1)=1d0
-    do orb=1,no
-      det=ref
-      phase=1d0
-      call field(det,2*(orb-1),.false.,phase)
-      do mode=0,m
-        level=1
-        if(mode>0) level=up(mode,1)
-        k=1+(orb-1)*(m+1)+mode+1
-        probes((level-1)*ne+det+1,k)=phase
-      end do
-    end do
-    call dgetrs('N',dim,size(probes,2),lu,dim,piv,probes,dim,status)
-    if(status/=0) return
-    do j=1,n
-      do orb=1,n
-        do mode=0,m
-          level=1
-          if(mode>0) level=up(mode,1)
-          if(orb<=no) then
-            row=ref+1
-            k=1+(orb-1)*(m+1)+mode+1
-            phase=1d0
-          else
-            det=ref
-            phase=1d0
-            call field(det,2*(orb-1),.true.,phase)
-            row=(level-1)*ne+det+1
-            k=1
-          end if
-          applied=0d0
-          do b=0,nb-1
-            do det=0,ne-1
-              dest=det
-              spec=phase
-              call field(dest,2*(j-1),.true.,spec)
-              if(spec/=0d0) applied(b*ne+dest+1)=spec*probes(b*ne+det+1,k)
-            end do
-          end do
-          if(mode==0) then
-            physical(j,orb)=dot_product(U(row,:),applied)
-          else
-            aux(j,(orb-1)*m+mode)=dot_product(U(row,:),applied)
-          end if
-        end do
-      end do
-    end do
-    ! physical = X^T, aux = Y^T. Solve X^T Z^T = Y^T.
-    if(.not.factor(physical,physPiv)) return
-    call dgetrs('N',n,n*m,physical,n,physPiv,aux,n,status)
-    if(status/=0) return
-    error=transpose(aux)-(step/4d0)*target
-    valid=all(ieee_is_finite(error))
-  end subroutine
-
   subroutine build_hamiltonian()
-    double precision :: one(n,n),el(ne,ne),couple(ne,ne,m),sgn
-    integer :: p,q,r,s,sp,sq,det,out,b,l,j,k,mode
-    one=0d0
-    do p=1,n
-      one(p,p)=eps(p)
-      if(directGW) cycle
-      do q=1,n
-        do j=1,no
-          one(p,q)=one(p,q)-2*eri(p,j,q,j)+eri(p,j,j,q)
-        end do
-      end do
-    end do
+    double precision :: el(ne,ne),couple(ne,ne,m),sgn
+    integer :: p,q,sp,det,out,b,l,j,k,mode
     el=0d0
     couple=0d0
     do det=0,ne-1
@@ -342,22 +262,8 @@ contains
             sgn=1d0
             call field(out,2*(q-1)+sp,.false.,sgn)
             call field(out,2*(p-1)+sp,.true.,sgn)
-            el(out+1,det+1)=el(out+1,det+1)+sgn*one(p,q)
+            if(p==q) el(det+1,det+1)=el(det+1,det+1)+sgn*eps(p)
             couple(out+1,det+1,:)=couple(out+1,det+1,:)+sgn*v(p,q,:)
-            if(directGW) cycle
-            do r=1,n
-              do s=1,n
-                do sq=0,1
-                  out=det
-                  sgn=1d0
-                  call field(out,2*(q-1)+sp,.false.,sgn)
-                  call field(out,2*(s-1)+sq,.false.,sgn)
-                  call field(out,2*(r-1)+sq,.true.,sgn)
-                  call field(out,2*(p-1)+sp,.true.,sgn)
-                  el(out+1,det+1)=el(out+1,det+1)+0.5d0*sgn*eri(p,r,q,s)
-                end do
-              end do
-            end do
           end do
         end do
       end do
@@ -380,9 +286,9 @@ contains
       end do
     end do
   end subroutine
-end subroutine R_STEOM_graph
+end subroutine R_STEOM_jojo
 
-integer function STEOM_graph_boson_dimension(n,m,cap) result(nb)
+integer function STEOM_jojo_boson_dimension(n,m,cap) result(nb)
   implicit none
   integer,intent(in) :: n,m,cap
   integer,parameter :: maxDim=2048

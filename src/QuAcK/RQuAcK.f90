@@ -740,7 +740,6 @@ doGF = doG0F2 .or. doevGF2 .or. doqsGF2 .or. doG0F3 .or. doevGF3 .or. dopsdG0F3 
                                  davidson_STEOMeB,nRoots_STEOMeB,tolerance_STEOMeB,model_STEOMeB,minQPWeight,bosonCap)
       chargedDavidson=.true.
       chargedTolerance=1d-10
-      if(model_STEOMeB == 'osCOT' .or. model_STEOMeB == 'graphGW' .or. model_STEOMeB == 'Johannes') &
         call read_COT_options(working_dir,TDA_W,chargedDavidson,TDA_COT,chargedTolerance, &
                              maxSCF_COT,scThreshold,maxDIIS_COT,rootWidth,useSRG,srgFlow)
       call wall_time(start_STEOMeB)

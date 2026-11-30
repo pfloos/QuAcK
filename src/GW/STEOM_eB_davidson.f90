@@ -1,146 +1,165 @@
-subroutine STEOM_eB_davidson(TDA,symmetric,n,nRoots,tolerance,matrix,factor,diagonal,roots,iterations,residual,info)
-
-! Lowest real roots of the singles matrix or L^T (A+B) L, where A-B = L L^T.
-! Cache images of the orthonormal Davidson basis and restart with Ritz vectors.
-
+subroutine STEOM_eB_spectrum(spin,TDA,Davidson,n,requested,tol,A,bc)
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   implicit none
+  include 'parameters.h'
+  integer,intent(in) :: spin,n,requested
+  logical,intent(in) :: TDA,Davidson
+  double precision,intent(in) :: tol,A(n,n),bc(merge(0,n,TDA),merge(0,n,TDA),2)
+  integer :: count,dim,k,info,it,first
+  character(7) :: manifold
+  double precision :: residual,dummy(1,1)
+  double precision,allocatable :: matrix(:,:),wr(:),wi(:),work(:)
+  integer,allocatable :: order(:)
+  manifold=merge('singlet','triplet',spin==1)
+  if(.not.all(ieee_is_finite(A)).or..not.all(ieee_is_finite(bc))) error stop 'Nonfinite STEOM-eB response'
+  dim=merge(n,2*n,TDA)
+  count=n
+  allocate(wr(dim),wi(dim))
+  if(Davidson) then
+    count=min(n,requested)
+    call STEOM_eB_davidson(TDA,n,count,tol,A,bc,wr(1:count),it,residual,info)
+    if(info==0) then
+      write(*,'(3A,I0,A,I0,A,ES12.4)') 'STEOM-eB Davidson (',manifold,'): ',count,' roots, iterations = ',it, &
+                                        ', max residual = ',residual
+      call print_excitation_energies('STEOM-eB',manifold,count,wr)
+      return
+    end if
+    write(*,'(3A)') 'STEOM-eB Davidson (',manifold,'): switching to dense diagonalization'
+  end if
+  allocate(matrix(dim,dim),order(dim),work(4*dim))
+  matrix(:n,:n)=A
+  if(.not.TDA) then
+    matrix(:n,n+1:)=bc(:,:,1)
+    matrix(n+1:,:n)=-bc(:,:,2)
+    matrix(n+1:,n+1:)=-transpose(A)
+  end if
+  call dgeev('N','N',dim,matrix,dim,wr,wi,dummy,1,dummy,1,work,size(work),info)
+  if(info/=0.or..not.all(ieee_is_finite(wr)).or..not.all(ieee_is_finite(wi))) error stop 'STEOM-eB diagonalization failed'
+  order=[(k,k=1,dim)]
+  call quick_sort(wr,order,dim)
+  wi=wi(order)
+  first=dim-n+1
+  if((.not.TDA.and.wr(first)<=0d0).or.any(abs(wi(first:first+count-1))>1d-8)) then
+    ! Include both signs for marginal or complex full-response pairs.
+    write(*,'(3A)') 'STEOM-eB ',manifold,' nonpositive or complex mode: signed spectrum'
+    write(*,'(A)') '   State           Re (Eh)           Im (Eh)           Re (eV)           Im (eV)'
+    do k=1,dim
+      write(*,'(I8,4(1X,F17.8))') k,wr(k),wi(k),wr(k)*HaToeV,wi(k)*HaToeV
+    end do
+  else
+    call print_excitation_energies('STEOM-eB',manifold,count,wr(first:))
+  end if
+end subroutine
 
-  logical,intent(in) :: TDA,symmetric
+subroutine STEOM_eB_davidson(TDA,n,nRoots,tol,A,bc,roots,iterations,residual,info)
+! Use a common spatial subspace for X and Y. The projected full matrix retains
+! the Hamiltonian block structure, including independent B and C blocks.
+  use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+  implicit none
+  logical,intent(in) :: TDA
   integer,intent(in) :: n,nRoots
-  double precision,intent(in) :: tolerance,matrix(n,n),factor(n,merge(0,n,TDA)),diagonal(n)
+  double precision,intent(in) :: tol,A(n,n),bc(merge(0,n,TDA),merge(0,n,TDA),2)
   double precision,intent(out) :: roots(nRoots),residual
   integer,intent(out) :: iterations,info
-
-  integer,parameter :: maxIterations=200
-  integer :: limit,m,previous,k,p,seed,lapackInfo
+  integer :: limit,m,k,j,c,components,ld,dim,seed,status,old,idx
+  double precision :: diagonal(n),denominator(n),trial(n),dummy(1,1),floor
   logical :: available(n)
-  double precision :: floor,guessMix,dummy(1,1)
+  double precision,allocatable :: basis(:,:),av(:,:),bv(:,:),cv(:,:),atv(:,:),projected(:,:),right(:,:),work(:)
+  double precision,allocatable :: wr(:),wi(:),vectors(:,:,:),errors(:,:,:),norms(:)
   integer,allocatable :: order(:)
-  double precision,allocatable :: basis(:,:),image(:,:),projected(:,:),values(:),work(:)
-  double precision,allocatable :: imaginary(:),projectedRight(:,:)
-  double precision,allocatable :: vectors(:,:),ritzImage(:,:),errors(:,:),norms(:),trial(:),denominator(:),buffer(:)
-
+  components=merge(1,2,TDA)
   limit=min(n,max(32,6*nRoots+8))
-  allocate(basis(n,limit),image(n,limit),projected(limit,limit),values(limit),work(max(1,4*limit)))
-  p=merge(0,limit,symmetric)
-  allocate(imaginary(p),projectedRight(p,p),order(p))
-  allocate(vectors(n,nRoots),ritzImage(n,nRoots),errors(n,nRoots),norms(nRoots),trial(n),denominator(n),buffer(n))
-  roots=0d0
-  residual=huge(1d0)
-  info=1
+  ld=components*limit
+  allocate(basis(n,limit),av(n,limit),bv(n,merge(0,limit,TDA)),cv(n,merge(0,limit,TDA)),atv(n,merge(0,limit,TDA)))
+  allocate(projected(ld,ld),right(ld,ld),work(4*ld),wr(ld),wi(ld),order(ld))
+  allocate(vectors(n,components,nRoots),errors(n,components,nRoots),norms(nRoots))
+  do j=1,n
+    diagonal(j)=A(j,j)
+  end do
   floor=sqrt(epsilon(1d0))*max(1d0,maxval(abs(diagonal)))
-
+  info=1
+  residual=huge(1d0)
   available=.true.
   m=0
-  guessMix=0.05d0/sqrt(dble(n))
   do k=1,min(n,nRoots+2)
     seed=minloc(diagonal,dim=1,mask=available)
     available(seed)=.false.
-    ! Give each starting vector components outside its diagonal seed block.
-    do p=1,n
-      trial(p)=guessMix*sin(dble(p)*dble(k)*sqrt(2d0))
+    do j=1,n
+      trial(j)=0.05d0*sin(dble(j)*k*sqrt(2d0))/sqrt(dble(n))
     end do
     trial(seed)=trial(seed)+1d0
     call append_trial()
   end do
-
-  iterations=0
-  if(m < nRoots) return
-
-  do iterations=1,maxIterations
-    call dgemm('T','N',m,m,n,1d0,basis,n,image,n,0d0,projected,limit)
-    if(symmetric) then
-      call dsyev('V','U',m,projected,limit,values,work,size(work),lapackInfo)
-    else
-      call dgeev('N','V',m,projected,limit,values,imaginary,dummy,1,projectedRight,limit,work,size(work),lapackInfo)
+  do iterations=1,200
+    dim=m*components
+    projected(:m,:m)=matmul(transpose(basis(:,:m)),av(:,:m))
+    if(.not.TDA) then
+      projected(:m,m+1:dim)=matmul(transpose(basis(:,:m)),bv(:,:m))
+      projected(m+1:dim,:m)=-matmul(transpose(basis(:,:m)),cv(:,:m))
+      projected(m+1:dim,m+1:dim)=-transpose(projected(:m,:m))
     end if
-    if(lapackInfo /= 0 .or. .not.all(ieee_is_finite(values(1:m)))) then
-      info=2
-      return
-    end if
-
-    if(.not.symmetric) then
-      order(1:m)=[(k,k=1,m)]
-      call quick_sort(values,order,m)
-      ! Complex Ritz vectors require a complex subspace; use the dense
-      ! nonsymmetric solver when any targeted Ritz pair is complex.
-      if(any(imaginary(order(1:nRoots)) /= 0d0)) then
-        info=3
-        return
-      end if
-      projected(1:m,1:nRoots)=projectedRight(1:m,order(1:nRoots))
-    end if
-
-    roots=values(1:nRoots)
-    call dgemm('N','N',n,nRoots,m,1d0,basis,n,projected,limit,0d0,vectors,n)
-    call dgemm('N','N',n,nRoots,m,1d0,image,n,projected,limit,0d0,ritzImage,n)
+    call dgeev('N','V',dim,projected,ld,wr,wi,dummy,1,right,ld,work,size(work),status)
+    if(status/=0.or..not.all(ieee_is_finite(wr(:dim))).or..not.all(ieee_is_finite(wi(:dim)))) return
+    order(:dim)=[(j,j=1,dim)]
+    call quick_sort(wr,order,dim)
     do k=1,nRoots
-      errors(:,k)=ritzImage(:,k)-roots(k)*vectors(:,k)
-      norms(k)=norm2(errors(:,k))
+      j=dim-m+k
+      idx=order(j)
+      if(wi(idx)/=0d0.or.(.not.TDA.and.wr(j)<=0d0)) return
+      roots(k)=wr(j)
+      vectors(:,1,k)=matmul(basis(:,:m),right(:m,idx))
+      errors(:,1,k)=matmul(av(:,:m),right(:m,idx))-roots(k)*vectors(:,1,k)
+      if(.not.TDA) then
+        vectors(:,2,k)=matmul(basis(:,:m),right(m+1:dim,idx))
+        errors(:,1,k)=errors(:,1,k)+matmul(bv(:,:m),right(m+1:dim,idx))
+        errors(:,2,k)=-matmul(cv(:,:m),right(:m,idx))-matmul(atv(:,:m),right(m+1:dim,idx))-roots(k)*vectors(:,2,k)
+      end if
+      norms(k)=norm2(errors(:,:,k))
     end do
     residual=maxval(norms)
-    if(residual <= tolerance) then
+    if(residual<=tol) then
       info=0
       return
     end if
-
-    if(m > limit-count(norms > tolerance) .and. limit < n) then
-      ! Right Ritz vectors of a general matrix need not be orthogonal.
-      if(symmetric) then
-        basis(:,1:nRoots)=vectors
-        image(:,1:nRoots)=ritzImage
-        m=nRoots
-      else
-        m=0
-        do k=1,nRoots
-          trial=vectors(:,k)
+    if(m+components*count(norms>tol)>limit.and.limit<n) then
+      m=0
+      do k=1,nRoots
+        do c=1,components
+          trial=vectors(:,c,k)
           call append_trial()
         end do
-      end if
+      end do
     end if
-
-    previous=m
+    old=m
     do k=1,nRoots
-      if(m == limit) exit
-      if(norms(k) <= tolerance) cycle
-      denominator=roots(k)-diagonal
-      where(abs(denominator) < floor) denominator=sign(floor,denominator)
-      trial=errors(:,k)/denominator
-      p=m
-      call append_trial()
-      if(m == p) then
-        trial=errors(:,k)
+      if(norms(k)<=tol) cycle
+      do c=1,components
+        if(m==limit) exit
+        denominator=roots(k)-merge(diagonal,-diagonal,c==1)
+        where(abs(denominator)<floor) denominator=sign(floor,denominator)
+        trial=errors(:,c,k)/denominator
         call append_trial()
-      end if
+      end do
     end do
-    if(m == previous) return
+    if(m==old) return
   end do
-  iterations=maxIterations
-
 contains
-
   subroutine append_trial()
     integer :: pass
-    double precision :: length,initialLength
-
-    initialLength=norm2(trial)
+    double precision :: initial,length
+    initial=norm2(trial)
     do pass=1,2
-      if(m > 0) trial=trial-matmul(basis(:,1:m),matmul(trial,basis(:,1:m)))
+      if(m>0) trial=trial-matmul(basis(:,:m),matmul(transpose(basis(:,:m)),trial))
     end do
     length=norm2(trial)
-    if(length <= 100d0*epsilon(1d0)*initialLength) return
+    if(length<=100*epsilon(1d0)*initial) return
     m=m+1
     basis(:,m)=trial/length
-
-    buffer=basis(:,m)
-    if(.not.TDA) call dtrmv('L','N','N',n,factor,n,buffer,1)
-    if(symmetric) then
-      call dsymv('U',n,1d0,matrix,n,buffer,1,0d0,image(:,m),1)
-    else
-      call dgemv('N',n,n,1d0,matrix,n,buffer,1,0d0,image(:,m),1)
+    av(:,m)=matmul(A,basis(:,m))
+    if(.not.TDA) then
+      bv(:,m)=matmul(bc(:,:,1),basis(:,m))
+      cv(:,m)=matmul(bc(:,:,2),basis(:,m))
+      atv(:,m)=matmul(transpose(A),basis(:,m))
     end if
-    if(.not.TDA) call dtrmv('L','T','N',n,factor,n,image(:,m),1)
-  end subroutine append_trial
-
-end subroutine STEOM_eB_davidson
+  end subroutine
+end subroutine

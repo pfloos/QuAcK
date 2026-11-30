@@ -107,118 +107,68 @@ Select the model, spin manifolds, and solver in `input/options`.
 
 ```text
 # STEOM-eB: TDA singlet triplet Davidson n_roots threshold model min_QP_weight boson_cap
-            F   T       T       F         5       1.0e-8   COT2  0.0           5
+            F   T       T       F         5       1.0e-8   osCOT  0.0           5
 ```
 
-For `osCOT`, `graphGW`, and `Johannes`, the optional `min_QP_weight` retains a neutral pair only when
-both assigned GW roots have total physical-space weight at least the cutoff.
-The weights are sums over all active one-particle components of each normalized
-charged root. Screening and the charged osCOT transformation use the full active
-space. The default of zero retains every pair.
+The two models are `osCOT` (default) and `jojo`. Both start with RHF and
+obtain the four amplitude blocks of \(R_QR_P^{-1}\) from the selected roots
+of a joint one-shot GW supermatrix. The standalone COT method flag is optional.
+The GW option `TDA_W` controls the screening. The Davidson flag and threshold
+on the COT line control the charged solve. A positive `min_QP_weight` retains
+a neutral pair if both parent orbitals meet the cutoff. The charged solve still
+uses the entire active space.
 
-`COT2` is the default, including when the model field is omitted. It
-diagonalizes the forward singles block of the second-order electron–boson
-transformation in the canonical RHF basis. Both spin manifolds are enabled
-by default. The independent GW option `TDA_W` selects TDA screening when
-set to `T`. The STEOM-eB response option `TDA` applies to the legacy model.
+* `osCOT` retains the residual bare electronic interaction and the existing
+  quadratic electron–boson transformation. The zero-boson correction for each
+  mode is \(E(V)E(K_+)-E(K_-)E(V+[F,K_+]+\Omega K_+)\), where \(E\) denotes
+  a reference-normal-ordered one-body operator. In occupied–virtual order the
+  graph blocks \((h,\ell;t,p)\) give creation coefficients
+  \(K_+=(-h^T,0;t,p)\) and annihilation coefficients \(K_-=(h,\ell;0,-p^T)\).
+  At zero electron–boson coupling the TDA limit is CIS and the full limit is TDHF.
+* `jojo` implements Johannes’s Eqs. (11), (15), and (16). The occupied graph
+  rows multiply boson annihilation and the virtual rows multiply boson creation.
+  The parent Hamiltonian contains the RHF energies, screening modes, and their
+  electron–boson vertices. QuAcK evaluates the normal-ordered exponential in
+  a finite Fock basis. The zero-vertex limit in either response is the RHF
+  orbital gap. The total boson occupation is bounded by `boson_cap` (default 5).
+  The implementation supports at most 2048 Fock states, counting
+  \(4^{n_{\rm act}}\binom{n_{\rm modes}+n_{\rm cap}}{n_{\rm cap}}\).
 
-The second-order model uses first-order osCOT amplitudes from one RHF
-screening calculation and runs independently of the `osCOT` method flag.
-The occupied-row, virtual-column boson-creation amplitude is set to zero.
-The remaining amplitudes are
-\(L^\nu_{pq}=-V^\nu_{pq}/(\Omega_\nu+\epsilon_p-\epsilon_q)\).
-The singles matrix adds one-body dressing and induced two-body terms to
-the CIS matrix, including its bare Hartree–exchange kernel. It reduces
-to CIS at zero electron–boson coupling. QuAcK identifies the orbitals
-and screening mode if an amplitude denominator is resonant.
+#### Neutral TDA and full response
 
-Use `osCOT` in the model column to build the amplitudes from a single
-joint IP+EA \(G_0W_0\) supermatrix at the RHF reference. QuAcK extracts
-the wave operator \(R_QR_P^{-1}\) from the selected roots. Both cross
-blocks enter the mixed electron–boson dressing of the reference, while
-the diagonal blocks dress an existing hole and particle. This model
-uses `TDA_W` for screening and the `Davidson` and
-`Davidson_threshold` settings on the COT options row for the charged
-solve. The charged supermatrix uses the unregularized GW vertices and
-the osCOT root selection. The separate `osCOT` method flag is optional.
+On the STEOM-eB row, `TDA = T` diagonalizes the reference-subtracted
+forward singles block \(A\). Select `TDA = F` for the electronic
+excitation/de-excitation response around the RHF determinant and boson vacuum.
+For real spin-adapted excitation operators \(Q_u^\dagger\), reference
+\(|0\rangle\), and the model's zero-boson transformed Hamiltonian \(G\), the
+projected equation of motion in this operator basis gives
 
-The neutral calculation embeds the four blocks linearly as a
-one-boson generator and retains the similarity transformation through
-degree two in the vertex and generator. The neutral conversion
-coefficients absent from the charged projection are fixed to zero in
-the generator. This is a quadratic approximation using finite-amplitude
-osCOT data. The reported Bloch residual tests the charged supermatrix
-wave operator. The neutral problem still diagonalizes the forward
-electronic singles block. QuAcK reports the residual singlet
-single-to-pure-boson coupling in both directions at the same order.
+\[
+L=\begin{pmatrix} A & B \\ -C & -A^T\end{pmatrix},\quad
+A_{uv}=\langle 0|Q_u G Q_v^\dagger|0\rangle-\delta_{uv}\langle 0|G|0\rangle,
+\quad B_{uv}=\langle 0|Q_u Q_v G|0\rangle,\quad
+C_{uv}=\langle 0|G Q_u^\dagger Q_v^\dagger|0\rangle .
+\]
 
-Set `Davidson = T` for the lowest `n_roots` in each selected manifold, up
-to the singles-space dimension. For `COT2`, `osCOT`, `graphGW`, and `Johannes`, the threshold is the Euclidean
-right Ritz residual in hartree. The matrix is generally non-Hermitian.
-QuAcK switches to a dense general eigensolver if Davidson encounters a
-complex target or fails to converge and reports any significant imaginary
-parts in the returned roots.
+The two coupling blocks come from opposite directions of the same
+transformation and can differ. The full response is an extension of the
+forward STEOM projection using the reference double commutator. Both spin
+flags apply in either response.
 
-Use `legacy` as the model to reproduce the earlier symmetric response.
-In that model, `TDA = T` selects the resonant block and `TDA = F` uses the
-full response with the Hermitian reduction \(L^{\mathsf T}(A+B)L\),
-where \(A-B=LL^{\mathsf T}\). The legacy full-response Davidson threshold
-is in hartree squared.
-
-#### Graph-matched STEOM-GW
-
-Set `model = graphGW` to run the finite Fock-space implementation. For example,
-
-```text
-# STEOM-eB: TDA singlet triplet Davidson n_roots threshold model   min_QP_weight boson_cap
-            F   T       T       F        5       1.0e-8    graphGW 0.0           5
-```
-
-The one-shot joint GW solve supplies the graph \(C=R_QR_P^{-1}\). The generator is
-\(K=\sum_\nu [b_\nu^\dagger E(A^\nu)+b_\nu E(B^\nu)]\), with creation blocks
-\((-h^T,0;t,p)\) and annihilation blocks \((h,\ell;0,-p^T)\) in occupied–virtual
-order. For \(U=\{\exp K\}\), the physical and auxiliary projections \(X,Y\) of
-\(Ua_q^\dagger U^{-1}\) determine the four amplitudes through \(YX^{-1}=C\).
-The solver follows the branch from zero graph. The COT Davidson threshold sets
-the absolute Frobenius-norm tolerance on this dimensionless graph defect,
-including when the charged eigensolver is dense. A failed match terminates the
-calculation. The STEOM Davidson threshold controls the neutral eigensolver.
-
-The transformed Hamiltonian includes the residual normal-ordered bare Coulomb
-interaction. QuAcK evaluates its reference-subtracted zero-boson forward
-singles blocks for the requested spin manifolds. The reported reference-column
-and charged commutator residuals (hartree) diagnose the resulting projection.
-
-The optional final integer (default 5) limits **total** boson occupation across
-all modes. Increase it to check convergence. Normal ordering retains every
-power through fermionic termination within this finite representation. This
-dense implementation supports small active spaces with at most 2048 Fock
-states, counting \(4^{n_{\rm act}}\binom{n_{\rm modes}+n_{\rm cap}}{n_{\rm cap}}\).
-The QP weight cutoff reduces the final singles space only.
-
-#### Johannes’s direct GW transformation
-
-Select `Johannes` in the model column to use the electron–boson Hamiltonian
-of Eq. (11) in *Simplified Fock-Space Coupled-Cluster Approaches*. The
-one-body term uses the canonical RHF energies. The interaction consists of
-the electron–boson vertex alone, so the zero-vertex singles energies are
-the RHF orbital gaps. This differs from the CIS limit of the earlier models.
-
-The selected joint GW eigenvectors give \(s=R_QR_P^{-1}\) [Eqs. (26)–(27)].
-For each screening mode, the occupied rows of \(s^\nu\) multiply boson
-annihilation and the virtual rows multiply creation [Eq. (16)]. All active
-orbital columns participate in both terms. QuAcK evaluates the normal-ordered
-exponential of Eq. (15) in the finite Fock basis, then projects the
-reference-subtracted Hamiltonian onto forward electronic singles. This
-evaluation includes the terms beyond the partial expansion in Eqs. (29)–(30).
-
-The spin, screening, charged and neutral solver settings, QP weight filter,
-boson cutoff and 2048-state limit are the same as for `graphGW`. The charged
-amplitudes enter directly. The printed Bloch residual measures Eq. (26)
-in the GW supermatrix. The projected charged QP residual measures Eq. (19)
-after the Fock-space transformation and can be finite.
+Set the STEOM-eB `Davidson` flag to `T` for the lowest `n_roots` in each
+selected manifold. The convergence threshold is the norm of the right
+eigenvector residual in hartree. Full Davidson uses the same spatial subspace
+for both components and applies the four blocks separately. Dense
+diagonalization is the fallback for complex target Ritz values or failed
+convergence. For a stable full response QuAcK reports the positive branch.
+Davidson accelerates the neutral eigensolve. The dense Fock-space transformation
+for `jojo` still has the size limit given above.
 
 #### Charged-sector and neutral-sector checks
+
+With a built executable, `python tests/check_steom_response.py` checks the
+singlet and triplet roots of both models against independently evaluated
+two-orbital double commutators, using dense and Davidson diagonalization.
 
 Run `python tests/check_steom_eb_lift.py` with PySCF, NumPy and SciPy for a
 two-orbital Fock-space check on H₂ and HeH⁺. The script constructs all four GW
