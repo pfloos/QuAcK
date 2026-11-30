@@ -31,7 +31,11 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
   nAct=nOrb-nC-nR
   nOcc=nO-nC
   nBosonStates=0
-  if(model=='jojo') nBosonStates=STEOM_jojo_boson_dimension(nAct,nS,bosonCap)
+  if(model=='jojo') then
+    write(*,'(A,I0,A,I0,A,I0,A,I0)') '  jojo active orbitals ',nC+1,'-',nOrb-nR,', occupied = ',nOcc, &
+                                     ', virtual = ',nAct-nOcc
+    nBosonStates=STEOM_jojo_boson_dimension(nAct,nS,bosonCap)
+  end if
   energies=eHF(nC+1:nOrb-nR)
 
   allocate(aph(nS,nS),bph(nS,nS),om(nS),xpY(nS,nS),xmY(nS,nS))

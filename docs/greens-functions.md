@@ -106,7 +106,7 @@ Enable `RHF` and set the STEOM-eB flag in `input/methods` alongside the COT row.
 Select the model, spin manifolds, and solver in `input/options`.
 
 ```text
-# STEOM-eB: TDA singlet triplet Davidson n_roots threshold model min_QP_weight boson_cap
+# STEOM-eB: TDA singlet triplet Davidson n_roots threshold model min_QP_weight boson_cap jojo_nocc jojo_nvir
             F   T       T       F         5       1.0e-8   osCOT  0.0           5
 ```
 
@@ -133,6 +133,18 @@ uses the entire active space.
   orbital gap. The total boson occupation is bounded by `boson_cap` (default 5).
   The implementation supports at most 2048 Fock states, counting
   \(4^{n_{\rm act}}\binom{n_{\rm modes}+n_{\rm cap}}{n_{\rm cap}}\).
+
+  On larger molecules, set the two optional fields `jojo_nocc` and
+  `jojo_nvir` to retain orbitals nearest the HOMO and LUMO. Each field
+  defaults to zero, which uses all orbitals available on that side.
+  The window applies to the dRPA screening, joint GW amplitudes, and neutral
+  response for `jojo`. The RHF reference uses the original orbital space.
+  For example, this row uses two occupied orbitals, one virtual orbital,
+  and a total boson cap of three.
+
+  ```text
+  F T T T 5 1.0e-8 jojo 0.0 3 2 1
+  ```
 
 #### Neutral TDA and full response
 

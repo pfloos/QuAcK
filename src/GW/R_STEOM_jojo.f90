@@ -180,7 +180,8 @@ contains
     term=U
     ! Insert quasiparticle creators on the left of each normal product and
     ! annihilators on the right. Bosons commute with the electronic strings.
-    do degree=1,2*n
+    ! A degree-d term needs d boson operators split between the bra and ket.
+    do degree=1,2*min(n,cap)
       acc=0d0
       do mode=1,m
         do col=1,n
@@ -294,11 +295,19 @@ integer function STEOM_jojo_boson_dimension(n,m,cap) result(nb)
   integer,parameter :: maxDim=2048
   integer :: k,ne
   ! Four spin occupations per spatial orbital and binomial(m+cap,cap) boson states.
-  if(n>5) error stop 'Finite STEOM-eB exceeds dense Fock-space capacity; reduce the active space'
-  ne=4**n
-  nb=1
-  do k=1,cap
-    if(dble(nb)*(dble(m)+k)/k > maxDim/ne) error stop 'Finite STEOM-eB exceeds 2048 Fock states; reduce active space or boson cap'
-    nb=nb*(m+k)/k
-  end do
+  ! Six spatial orbitals already exceed the limit before adding bosons.
+  if(n<=5) then
+    ne=4**n
+    nb=1
+    do k=1,cap
+      if(dble(nb)*(dble(m)+k)/k > maxDim/ne) exit
+      nb=nb*(m+k)/k
+    end do
+    if(k>cap) return
+  end if
+  write(*,'(A,I0,A,I0,A,I0,A,I0,A)') '  jojo needs more than ',maxDim,' Fock states for ',n, &
+                                    ' spatial orbitals, ',m,' modes and boson_cap = ',cap,'.'
+  write(*,'(A)') '  Set jojo_nocc and jojo_nvir after boson_cap on the STEOM-eB options row.'
+  write(*,'(A)') '  For example, the fields "jojo 0.0 3 2 1" retain two occupied orbitals and one virtual.'
+  error stop 'jojo Fock-space capacity exceeded'
 end function
