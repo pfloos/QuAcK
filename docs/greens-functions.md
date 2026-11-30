@@ -106,11 +106,11 @@ Enable `RHF` and set the STEOM-eB flag in `input/methods` alongside the COT row.
 Select the model, spin manifolds, and solver in `input/options`.
 
 ```text
-# STEOM-eB: TDA singlet triplet Davidson n_roots threshold model min_QP_weight
-            F   T       T       F         5       1.0e-8   COT2  0.0
+# STEOM-eB: TDA singlet triplet Davidson n_roots threshold model min_QP_weight boson_cap
+            F   T       T       F         5       1.0e-8   COT2  0.0           5
 ```
 
-For `osCOT`, the optional `min_QP_weight` retains a neutral pair only when
+For `osCOT` and `graphGW`, the optional `min_QP_weight` retains a neutral pair only when
 both assigned GW roots have total physical-space weight at least the cutoff.
 The weights are sums over all active one-particle components of each normalized
 charged root. Screening and the charged osCOT transformation use the full active
@@ -153,7 +153,7 @@ electronic singles block. QuAcK reports the residual singlet
 single-to-pure-boson coupling in both directions at the same order.
 
 Set `Davidson = T` for the lowest `n_roots` in each selected manifold, up
-to the singles-space dimension. For `COT2` and `osCOT`, the threshold is the Euclidean
+to the singles-space dimension. For `COT2`, `osCOT`, and `graphGW`, the threshold is the Euclidean
 right Ritz residual in hartree. The matrix is generally non-Hermitian.
 QuAcK switches to a dense general eigensolver if Davidson encounters a
 complex target or fails to converge and reports any significant imaginary
@@ -164,6 +164,37 @@ In that model, `TDA = T` selects the resonant block and `TDA = F` uses the
 full response with the Hermitian reduction \(L^{\mathsf T}(A+B)L\),
 where \(A-B=LL^{\mathsf T}\). The legacy full-response Davidson threshold
 is in hartree squared.
+
+#### Graph-matched STEOM-GW
+
+Set `model = graphGW` to run the finite Fock-space implementation. For example,
+
+```text
+# STEOM-eB: TDA singlet triplet Davidson n_roots threshold model   min_QP_weight boson_cap
+            F   T       T       F        5       1.0e-8    graphGW 0.0           5
+```
+
+The one-shot joint GW solve supplies the graph \(C=R_QR_P^{-1}\). The generator is
+\(K=\sum_\nu [b_\nu^\dagger E(A^\nu)+b_\nu E(B^\nu)]\), with creation blocks
+\((-h^T,0;t,p)\) and annihilation blocks \((h,\ell;0,-p^T)\) in occupied–virtual
+order. For \(U=\{\exp K\}\), the physical and auxiliary projections \(X,Y\) of
+\(Ua_q^\dagger U^{-1}\) determine the four amplitudes through \(YX^{-1}=C\).
+The solver follows the branch from zero graph. The COT Davidson threshold sets
+the absolute Frobenius-norm tolerance on this dimensionless graph defect,
+including when the charged eigensolver is dense. A failed match terminates the
+calculation. The STEOM Davidson threshold controls the neutral eigensolver.
+
+The transformed Hamiltonian includes the residual normal-ordered bare Coulomb
+interaction. QuAcK evaluates its reference-subtracted zero-boson forward
+singles blocks for the requested spin manifolds. The reported reference-column
+and charged commutator residuals (hartree) diagnose the resulting projection.
+
+The optional final integer (default 5) limits **total** boson occupation across
+all modes. Increase it to check convergence. Normal ordering retains every
+power through fermionic termination within this finite representation. This
+dense implementation supports small active spaces with at most 2048 Fock
+states, counting \(4^{n_{\rm act}}\binom{n_{\rm modes}+n_{\rm cap}}{n_{\rm cap}}\).
+The QP weight cutoff reduces the final singles space only.
 
 #### Charged-sector and neutral-sector checks
 

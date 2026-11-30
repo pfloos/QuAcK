@@ -1,4 +1,4 @@
-subroutine read_STEOM_eB_options(working_dir,TDA,singlet,triplet,Davidson,nRoots,tolerance,model,minQPWeight)
+subroutine read_STEOM_eB_options(working_dir,TDA,singlet,triplet,Davidson,nRoots,tolerance,model,minQPWeight,bosonCap)
 
   use, intrinsic :: iso_fortran_env, only: iostat_end
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
@@ -7,7 +7,7 @@ subroutine read_STEOM_eB_options(working_dir,TDA,singlet,triplet,Davidson,nRoots
   character(*),intent(in) :: working_dir
   logical,intent(out) :: TDA,singlet,triplet,Davidson
   character(*),intent(out) :: model
-  integer,intent(out) :: nRoots
+  integer,intent(out) :: nRoots,bosonCap
   double precision,intent(out) :: tolerance,minQPWeight
   character(512) :: line
   character(1) :: flags(4)
@@ -17,6 +17,7 @@ subroutine read_STEOM_eB_options(working_dir,TDA,singlet,triplet,Davidson,nRoots
   singlet=.true.
   triplet=.true.
   Davidson=.false.
+  bosonCap=5
   nRoots=5
   tolerance=1d-8
   minQPWeight=0d0
@@ -53,16 +54,22 @@ subroutine read_STEOM_eB_options(working_dir,TDA,singlet,triplet,Davidson,nRoots
     if(status == 0) then
       read(line,*,iostat=status) flags,nRoots,tolerance,model,minQPWeight
       if(status /= 0 .and. status /= iostat_end) error stop 'Invalid STEOM-eB minimum QP weight'
+      if(status==0) then
+        read(line,*,iostat=status) flags,nRoots,tolerance,model,minQPWeight,bosonCap
+        if(status/=0 .and. status/=iostat_end) error stop 'Invalid STEOM-eB boson cutoff'
+      end if
     end if
     exit
   end do
   close(unit)
 
-  if(model /= 'COT2' .and. model /= 'legacy' .and. model /= 'osCOT') &
-    error stop 'Expected COT2, legacy or osCOT for the STEOM-eB model'
+  if(model /= 'COT2' .and. model /= 'legacy' .and. model /= 'osCOT' .and. model /= 'graphGW') &
+    error stop 'Expected COT2, legacy, osCOT or graphGW for the STEOM-eB model'
   if(.not.ieee_is_finite(minQPWeight) .or. minQPWeight < 0d0 .or. minQPWeight > 1d0) &
     error stop 'STEOM-eB minimum QP weight must be in [0,1]'
-  if(minQPWeight > 0d0 .and. model /= 'osCOT') error stop 'A QP weight cutoff requires the osCOT model'
+  if(minQPWeight > 0d0 .and. model /= 'osCOT' .and. model /= 'graphGW') &
+    error stop 'A QP weight cutoff requires osCOT or graphGW'
+  if(bosonCap<1) error stop 'STEOM-eB boson cutoff must be positive'
   if(nRoots <= 0 .or. .not.ieee_is_finite(tolerance) .or. tolerance <= 0d0) &
     error stop 'STEOM-eB Davidson requires a positive root count and finite positive threshold'
   if(.not.(singlet.or.triplet)) error stop 'STEOM-eB requires at least one spin manifold'
