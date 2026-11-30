@@ -41,7 +41,7 @@ def run_case(directory, atoms, charge, references, charged_residual):
             if davidson == "T":
                 assert output.count("roots, iterations =") >= 2 and "switching to dense" not in output
             if model == "jojo":
-                match = re.search(r"jojo projected charged QP residual \(Eh\) =\s+(\S+)", output)
+                match = re.search(r"jojo projected charged QP residual with W_N \(Eh\) =\s+(\S+)", output)
                 assert match, output
                 np.testing.assert_allclose(float(match[1]), charged_residual, rtol=5.e-5)
             # QuAcK prints triplets first, then singlets.
@@ -53,9 +53,9 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         run_case(Path(tmp)/"h2", "H 0 0 0\nH 0 0 .74", 0,
                  {("osCOT", "T"): [16.953569, 25.807466], ("osCOT", "F"): [16.491917, 25.506570],
-                  ("jojo", "T"): [35.013993, 34.018899], ("jojo", "F"): [34.999850, 34.004343]},
-                 0.0020278454)
+                  ("jojo", "T"): [17.060507, 25.709101], ("jojo", "F"): [16.607807, 25.410948]},
+                 0.0368013144)
         run_case(Path(tmp)/"heh", "He 0 0 0\nH 0 0 .8", 1,
                  {("osCOT", "T"): [20.358991, 27.519073], ("osCOT", "F"): [20.092474, 27.322488],
-                  ("jojo", "T"): [38.273038, 37.650861], ("jojo", "F"): [38.268330, 37.646075]},
-                 0.010458825)
+                  ("jojo", "T"): [20.648623, 27.807905], ("jojo", "F"): [20.377335, 27.607059]},
+                 0.0361132713)

@@ -1,11 +1,11 @@
-subroutine R_STEOM_jojo(n,no,m,cap,nb,eps,om,v,target,wantS,wantT,fullSize,trip,singShift,couplings)
+subroutine R_STEOM_jojo(n,no,m,cap,nb,eps,om,v,eri,target,wantS,wantT,fullSize,trip,singShift,couplings)
 ! Finite Fock-space evaluation of the normal-ordered STEOM exponential.
 ! The occupied rows multiply boson annihilation and the virtual rows multiply creation.
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   implicit none
   integer,intent(in) :: n,no,m,cap,nb,fullSize
   logical,intent(in) :: wantS,wantT
-  double precision,intent(in) :: eps(n),om(m),v(n,n,m),target(n*m,n)
+  double precision,intent(in) :: eps(n),om(m),v(n,n,m),eri(n,n,n,n),target(n*m,n)
   double precision,intent(out) :: trip(m,m),singShift(merge(m,0,wantS),merge(m,0,wantS))
   double precision,intent(out) :: couplings(fullSize,fullSize,2,2)
   integer :: neighbor(m),ne,dim,ref,mu,k,info,i,a,ia,spin,d1,z
@@ -45,6 +45,7 @@ subroutine R_STEOM_jojo(n,no,m,cap,nb,eps,om,v,target,wantS,wantT,fullSize,trip,
   end do
   ref=2**(2*no)-1
   allocate(U(dim,dim),lu(dim,dim),piv(dim))
+  write(*,'(A)') '  jojo neutral parent includes the normal-ordered bare interaction W_N'
   write(*,'(A,I0,A,I0)') '  jojo Fock dimension = ',dim,', total boson cutoff = ',cap
   call normal_U(target)
   lu=U
@@ -136,7 +137,7 @@ contains
   end subroutine
 
   subroutine print_charged_residual()
-    ! Project [G,c_j^dagger] onto hole/particle plus one boson.
+    ! Project [G,c_j^dagger] for the transformed H_eB + W_N.
     integer :: orb,j,b,det,row,col
     double precision :: phase,sgn,element,weight
     weight=0d0
@@ -164,7 +165,7 @@ contains
         end do
       end do
     end do
-    write(*,'(A,ES12.4)') '  jojo projected charged QP residual (Eh) = ',sqrt(weight)
+    write(*,'(A,ES12.4)') '  jojo projected charged QP residual with W_N (Eh) = ',sqrt(weight)
   end subroutine
 
   subroutine normal_U(coeff)
@@ -251,8 +252,21 @@ contains
   end function
 
   subroutine build_hamiltonian()
-    double precision :: el(ne,ne),couple(ne,ne,m),sgn
-    integer :: p,q,sp,det,out,b,l,j,k,mode
+    double precision :: one(n,n),el(ne,ne),couple(ne,ne,m),sgn,refEnergy
+    integer :: p,q,r,s,sp,sq,det,out,b,l,j,k,mode
+
+    ! Convert W_N to determinant matrix elements. The Fock term already
+    ! contains the Hartree-exchange potential. Subtract the active reference
+    ! contractions of the two-body integrals (stored in physicists' order).
+    one=0d0
+    do p=1,n
+      one(p,p)=eps(p)
+      do q=1,n
+        do j=1,no
+          one(p,q)=one(p,q)-2d0*eri(p,j,q,j)+eri(p,j,j,q)
+        end do
+      end do
+    end do
     el=0d0
     couple=0d0
     do det=0,ne-1
@@ -263,14 +277,31 @@ contains
             sgn=1d0
             call field(out,2*(q-1)+sp,.false.,sgn)
             call field(out,2*(p-1)+sp,.true.,sgn)
-            if(p==q) el(det+1,det+1)=el(det+1,det+1)+sgn*eps(p)
+            el(out+1,det+1)=el(out+1,det+1)+sgn*one(p,q)
             couple(out+1,det+1,:)=couple(out+1,det+1,:)+sgn*v(p,q,:)
+            do r=1,n
+              do s=1,n
+                do sq=0,1
+                  out=det
+                  sgn=1d0
+                  call field(out,2*(q-1)+sp,.false.,sgn)
+                  call field(out,2*(s-1)+sq,.false.,sgn)
+                  call field(out,2*(r-1)+sq,.true.,sgn)
+                  call field(out,2*(p-1)+sp,.true.,sgn)
+                  el(out+1,det+1)=el(out+1,det+1)+0.5d0*sgn*eri(p,r,q,s)
+                end do
+              end do
+            end do
           end do
         end do
       end do
       do j=1,no
         couple(det+1,det+1,:)=couple(det+1,det+1,:)-2*v(j,j,:)
       end do
+    end do
+    refEnergy=el(ref+1,ref+1)
+    do k=1,ne
+      el(k,k)=el(k,k)-refEnergy
     end do
     ham=0d0
     do b=1,nb

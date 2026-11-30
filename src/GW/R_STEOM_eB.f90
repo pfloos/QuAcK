@@ -57,7 +57,9 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
   allocate(couplings(fullSize,fullSize,2,2))
   if(model=='jojo') then
     call R_STEOM_jojo(nAct,nOcc,nS,bosonCap,nBosonStates,energies,om, &
-                      sqrt(2d0)*rho(nC+1:nOrb-nR,nC+1:nOrb-nR,:),graph,singlet,triplet,fullSize,aph,singletShift,couplings)
+                      sqrt(2d0)*rho(nC+1:nOrb-nR,nC+1:nOrb-nR,:), &
+                      ERI(nC+1:nOrb-nR,nC+1:nOrb-nR,nC+1:nOrb-nR,nC+1:nOrb-nR), &
+                      graph,singlet,triplet,fullSize,aph,singletShift,couplings)
   else
     couplings=0d0
     call phRLR_A(2,.false.,nOrb,nC,nO,nV,nR,nS,1d0,eHF,ERI,aph)

@@ -125,12 +125,15 @@ uses the entire active space.
   graph blocks \((h,\ell;t,p)\) give creation coefficients
   \(K_+=(-h^T,0;t,p)\) and annihilation coefficients \(K_-=(h,\ell;0,-p^T)\).
   At zero electron–boson coupling the TDA limit is CIS and the full limit is TDHF.
-* `jojo` implements Johannes’s Eqs. (11), (15), and (16). The occupied graph
-  rows multiply boson annihilation and the virtual rows multiply boson creation.
-  The parent Hamiltonian contains the RHF energies, screening modes, and their
-  electron–boson vertices. QuAcK evaluates the normal-ordered exponential in
-  a finite Fock basis. The zero-vertex limit in either response is the RHF
-  orbital gap. The total boson occupation is bounded by `boson_cap` (default 5).
+* `jojo` uses Johannes’s generator and GW amplitude prescription. The occupied
+  graph rows multiply boson annihilation and the virtual rows multiply boson
+  creation. QuAcK applies the normal-ordered similarity transformation to
+  \(H_{\mathrm{eB}}+W_N\), where \(W_N\) is the residual reference-normal-ordered
+  bare two-electron interaction. Its inclusion restores the bare Hartree–exchange
+  kernel. The GW amplitudes still come from the electron–boson supermatrix.
+  At zero electron–boson coupling the TDA limit is CIS and the full limit is TDHF.
+  The reported charged commutator residual includes \(W_N\).
+  The total boson occupation is bounded by `boson_cap` (default 5).
   The implementation supports at most 2048 Fock states, counting
   \(4^{n_{\rm act}}\binom{n_{\rm modes}+n_{\rm cap}}{n_{\rm cap}}\).
 
