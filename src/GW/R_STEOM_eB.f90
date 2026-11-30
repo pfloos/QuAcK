@@ -1,5 +1,5 @@
 subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,nC,nO,nV,nR,nS,eHF,ERI, &
-                      model,chargedDavidson,chargedTolerance,minQPWeight,bosonCap)
+                      model,chargedDavidson,chargedTolerance,minQPWeight)
 
 ! Restricted neutral response built from the joint one-shot GW wave operator.
 
@@ -10,16 +10,14 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
 
   logical,intent(in) :: TDA_W,TDA,singlet,triplet,Davidson,chargedDavidson
   character(*),intent(in) :: model
-  integer,intent(in) :: bosonCap,nRoots,nOrb,nC,nO,nV,nR,nS
+  integer,intent(in) :: nRoots,nOrb,nC,nO,nV,nR,nS
   double precision,intent(in) :: tolerance,chargedTolerance,minQPWeight,eHF(nOrb),ERI(nOrb,nOrb,nOrb,nOrb)
 
-  integer :: nAct,nOcc,i,j,a,b,ia,jb,p,q,mode
-  integer,external :: STEOM_jojo_boson_dimension
-  integer :: nBosonStates,fullSize,spin
+  integer :: nAct,nOcc,nVir,i,j,a,b,ia,jb,fullSize,spin
   integer,allocatable :: keptPairs(:)
   double precision :: ec
   double precision,allocatable :: aph(:,:),bph(:,:),singletShift(:,:),om(:),xpY(:,:),xmY(:,:),rho(:,:,:)
-  double precision,allocatable :: energies(:),graph(:,:),couplings(:,:,:,:)
+  double precision,allocatable :: energies(:),graph(:,:),couplings(:,:,:,:),dressing(:,:)
 
   write(*,'(/,2A)') 'STEOM-eB model = ',trim(model)
   write(*,'(A,L1,A,L1)') '  TDA response: ',TDA,'   TDA screening: ',TDA_W
@@ -30,11 +28,10 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
 
   nAct=nOrb-nC-nR
   nOcc=nO-nC
-  nBosonStates=0
+  nVir=nAct-nOcc
   if(model=='jojo') then
     write(*,'(A,I0,A,I0,A,I0,A,I0)') '  jojo active orbitals ',nC+1,'-',nOrb-nR,', occupied = ',nOcc, &
                                      ', virtual = ',nAct-nOcc
-    nBosonStates=STEOM_jojo_boson_dimension(nAct,nS,bosonCap)
   end if
   energies=eHF(nC+1:nOrb-nR)
 
@@ -55,26 +52,36 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
   allocate(singletShift(merge(nS,0,singlet),merge(nS,0,singlet)))
   fullSize=merge(0,nS,TDA)
   allocate(couplings(fullSize,fullSize,2,2))
-  if(model=='jojo') then
-    call R_STEOM_jojo(nAct,nOcc,nS,bosonCap,nBosonStates,energies,om, &
-                      sqrt(2d0)*rho(nC+1:nOrb-nR,nC+1:nOrb-nR,:), &
-                      ERI(nC+1:nOrb-nR,nC+1:nOrb-nR,nC+1:nOrb-nR,nC+1:nOrb-nR), &
-                      graph,singlet,triplet,fullSize,aph,singletShift,couplings)
-  else
-    couplings=0d0
-    call phRLR_A(2,.false.,nOrb,nC,nO,nV,nR,nS,1d0,eHF,ERI,aph)
-    if(singlet) then
-      call phRLR_B(1,.true.,nOrb,nC,nO,nV,nR,nS,1d0,ERI,singletShift)
-      call phRLR_B(1,.false.,nOrb,nC,nO,nV,nR,nS,1d0,ERI,bph)
-    end if
-    if(.not.TDA) then
-      if(singlet) couplings(:,:,1,1)=bph
-      if(triplet) call phRLR_B(2,.false.,nOrb,nC,nO,nV,nR,nS,1d0,ERI,couplings(:,:,1,2))
-      if(singlet) couplings(:,:,2,1)=couplings(:,:,1,1)
-      if(triplet) couplings(:,:,2,2)=couplings(:,:,1,2)
-    end if
-    call assemble_COT_singles()
+  couplings=0d0
+  call phRLR_A(2,.false.,nOrb,nC,nO,nV,nR,nS,1d0,eHF,ERI,aph)
+  if(singlet) then
+    call phRLR_B(1,.true.,nOrb,nC,nO,nV,nR,nS,1d0,ERI,singletShift)
+    call phRLR_B(1,.false.,nOrb,nC,nO,nV,nR,nS,1d0,ERI,bph)
   end if
+  if(.not.TDA) then
+    if(singlet) couplings(:,:,1,1)=bph
+    if(triplet) call phRLR_B(2,.false.,nOrb,nC,nO,nV,nR,nS,1d0,ERI,couplings(:,:,1,2))
+    if(singlet) couplings(:,:,2,1)=couplings(:,:,1,1)
+    if(triplet) couplings(:,:,2,2)=couplings(:,:,1,2)
+  end if
+
+  allocate(dressing(nAct,nAct))
+  dressing=0d0
+  if(model=='jojo') then
+    call assemble_jojo_singles(dressing)
+  else
+    call assemble_COT_singles(dressing)
+  end if
+  do jb=1,nS
+    j=(jb-1)/nVir+1
+    b=mod(jb-1,nVir)+nOcc+1
+    do ia=1,nS
+      i=(ia-1)/nVir+1
+      a=mod(ia-1,nVir)+nOcc+1
+      if(i == j) aph(ia,jb)=aph(ia,jb)+dressing(a,b)
+      if(a == b) aph(ia,jb)=aph(ia,jb)-dressing(j,i)
+    end do
+  end do
   deallocate(graph,rho,bph)
   if(allocated(keptPairs)) then
     aph=aph(keptPairs,keptPairs)
@@ -143,18 +150,35 @@ contains
     write(*,'(A,2ES12.4)') '  Joint osCOT cross-block norms (hole, particle) = ',crossFromHoles,crossFromParticles
   end subroutine joint_COT_amplitudes
 
-  subroutine assemble_COT_singles()
-    double precision,allocatable :: Vmode(:,:),creation(:,:),annihilation(:,:),commutator(:,:),dressing(:,:)
+  subroutine assemble_jojo_singles(dressing)
+    double precision,intent(inout) :: dressing(nAct,nAct)
+    double precision :: Vmode(nAct,nAct),amplitudes(nAct,nAct)
+    integer :: mode
+
+    ! Add Eqs. (29) and (30) to the bare electronic response. The one-body
+    ! contraction g*s is explicit, so the two-body contribution uses only
+    ! the reference-normal-ordered product of g and (P_vir-P_occ)*s.
+    do mode=1,nS
+      Vmode=sqrt(2d0)*rho(nC+1:nOrb-nR,nC+1:nOrb-nR,mode)
+      if(.not.all(ieee_is_finite(Vmode))) error stop 'Nonfinite STEOM-eB mode couplings'
+      amplitudes=graph(mode::nS,:)
+      call dgemm('N','N',nAct,nAct,nAct,1d0,Vmode,nAct,amplitudes,nAct,1d0,dressing,nAct)
+      amplitudes(1:nOcc,:)=-amplitudes(1:nOcc,:)
+      call add_one_body_product(Vmode,amplitudes,1d0)
+    end do
+  end subroutine assemble_jojo_singles
+
+  subroutine assemble_COT_singles(dressing)
+    double precision,intent(inout) :: dressing(nAct,nAct)
+    double precision,allocatable :: Vmode(:,:),creation(:,:),annihilation(:,:),commutator(:,:)
     double precision,allocatable :: rightMixed(:),leftMixed(:),bareCoupling(:)
     double precision :: forwardNorm,reverseNorm
-    integer :: nVir,mu,nMixed
+    integer :: mode,i,a,ia,p,q,mu,nMixed
 
-    nVir=nAct-nOcc
-    allocate(Vmode(nAct,nAct),creation(nAct,nAct),dressing(nAct,nAct))
+    allocate(Vmode(nAct,nAct),creation(nAct,nAct))
     allocate(annihilation(nAct,nAct),commutator(nAct,nAct))
     nMixed=merge(nS,0,singlet)
     allocate(rightMixed(nMixed),leftMixed(nMixed),bareCoupling(nMixed))
-    dressing=0d0
     forwardNorm=0d0
     reverseNorm=0d0
     do mode=1,nS
@@ -181,7 +205,7 @@ contains
       ! The zero-boson correction is E(V) E(A) - E(B) E(C),
       ! with A and B the creation and annihilation amplitudes and
       ! C = V + [F,A] + Omega*A. Keep terms through degree two in V and K.
-      call add_one_body_product(annihilation,commutator,-1d0,nVir,dressing)
+      call add_one_body_product(annihilation,commutator,-1d0,dressing)
       if(singlet) then
         do i=1,nOcc
           do a=nOcc+1,nAct
@@ -203,35 +227,26 @@ contains
           reverseNorm=hypot(reverseNorm,norm2(leftMixed))
         end if
       end if
-      call add_one_body_product(Vmode,creation,1d0,nVir,dressing)
+      call add_one_body_product(Vmode,creation,1d0,dressing)
     end do
 
     if(nMixed > 0) write(*,'(A,2ES12.4)') &
       '  Singlet singles/pure-boson coupling norms (forward, reverse, Eh) = ', &
       sqrt(2d0)*forwardNorm,sqrt(2d0)*reverseNorm
 
-    do jb=1,nS
-      j=(jb-1)/nVir+1
-      b=mod(jb-1,nVir)+nOcc+1
-      do ia=1,nS
-        i=(ia-1)/nVir+1
-        a=mod(ia-1,nVir)+nOcc+1
-        if(i == j) aph(ia,jb)=aph(ia,jb)+dressing(a,b)
-        if(a == b) aph(ia,jb)=aph(ia,jb)-dressing(j,i)
-      end do
-    end do
   end subroutine assemble_COT_singles
 
-  subroutine add_one_body_product(X,Y,scale,nVir,dressing)
-    integer,intent(in) :: nVir
+  subroutine add_one_body_product(X,Y,scale,dressing)
     double precision,intent(in) :: X(nAct,nAct),Y(nAct,nAct),scale
-    double precision,intent(inout) :: dressing(nAct,nAct)
+    double precision,intent(inout),optional :: dressing(nAct,nAct)
     integer :: jb,j,b,ia,i,a
 
-    ! Reference-subtracted singles matrix of the product of two normal-
-    ! ordered one-body operators. The contraction is X Pv Y - Y Po X.
-    call dgemm('N','N',nAct,nAct,nVir,scale,X(1,nOcc+1),nAct,Y(nOcc+1,1),nAct,1d0,dressing,nAct)
-    call dgemm('N','N',nAct,nAct,nOcc,-scale,Y,nAct,X,nAct,1d0,dressing,nAct)
+    ! The two-body part is reference-normal-ordered. For a full product
+    ! of one-body operators, also accumulate its one-body contraction.
+    if(present(dressing)) then
+      call dgemm('N','N',nAct,nAct,nVir,scale,X(1,nOcc+1),nAct,Y(nOcc+1,1),nAct,1d0,dressing,nAct)
+      call dgemm('N','N',nAct,nAct,nOcc,-scale,Y,nAct,X,nAct,1d0,dressing,nAct)
+    end if
     !$omp parallel do default(none) shared(nS,nOcc,nVir,aph,singlet,triplet,TDA,couplings,singletShift,X,Y,scale) &
     !$omp private(jb,j,b,ia,i,a)
     do jb=1,nS

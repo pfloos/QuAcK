@@ -107,7 +107,7 @@ Select the model, spin manifolds, and solver in `input/options`.
 
 ```text
 # STEOM-eB: TDA singlet triplet Davidson n_roots threshold model min_QP_weight boson_cap jojo_nocc jojo_nvir
-            F   T       T       F         5       1.0e-8   osCOT  0.0           5
+            F   T       T       F         5       1.0e-8   osCOT  0.0           0         0         0
 ```
 
 The two models are `osCOT` (default) and `jojo`. Both start with RHF and
@@ -125,28 +125,24 @@ uses the entire active space.
   graph blocks \((h,\ell;t,p)\) give creation coefficients
   \(K_+=(-h^T,0;t,p)\) and annihilation coefficients \(K_-=(h,\ell;0,-p^T)\).
   At zero electron–boson coupling the TDA limit is CIS and the full limit is TDHF.
-* `jojo` uses Johannes’s generator and GW amplitude prescription. The occupied
-  graph rows multiply boson annihilation and the virtual rows multiply boson
-  creation. QuAcK applies the normal-ordered similarity transformation to
-  \(H_{\mathrm{eB}}+W_N\), where \(W_N\) is the residual reference-normal-ordered
-  bare two-electron interaction. Its inclusion restores the bare Hartree–exchange
-  kernel. The GW amplitudes still come from the electron–boson supermatrix.
-  At zero electron–boson coupling the TDA limit is CIS and the full limit is TDHF.
-  The reported charged commutator residual includes \(W_N\).
-  The total boson occupation is bounded by `boson_cap` (default 5).
-  The implementation supports at most 2048 Fock states, counting
-  \(4^{n_{\rm act}}\binom{n_{\rm modes}+n_{\rm cap}}{n_{\rm cap}}\).
+* `jojo` adds Johannes’s one- and two-body terms from Eqs. (29)–(30) to the
+  bare electronic response. For each mode the one-body correction is
+  \(g^\nu s^\nu\), and the two-body correction is the reference-normal-ordered
+  product of the one-body operators with matrices \(g^\nu\) and
+  \((P_{\rm vir}-P_{\rm occ})s^\nu\). The bare Hartree–exchange kernel is
+  included in the electronic response. For full response, the same two-body
+  operator supplies the vacuum-to-double and double-to-vacuum blocks. The
+  zero-vertex limits are CIS in TDA and TDHF in full response.
 
-  On larger molecules, set the two optional fields `jojo_nocc` and
-  `jojo_nvir` to retain orbitals nearest the HOMO and LUMO. Each field
-  defaults to zero, which uses all orbitals available on that side.
-  The window applies to the dRPA screening, joint GW amplitudes, and neutral
-  response for `jojo`. The RHF reference uses the original orbital space.
-  For example, this row uses two occupied orbitals, one virtual orbital,
-  and a total boson cap of three.
+  By default `jojo` uses all available orbitals. The optional `jojo_nocc`
+  and `jojo_nvir` fields restrict the screening, GW amplitudes, and neutral
+  response to orbitals nearest the HOMO and LUMO. Use zero for all available
+  orbitals on either side. The `boson_cap` field is reserved for compatibility
+  with existing input files. For example, this row uses two occupied
+  orbitals and one virtual orbital.
 
   ```text
-  F T T T 5 1.0e-8 jojo 0.0 3 2 1
+  F T T T 5 1.0e-8 jojo 0.0 0 2 1
   ```
 
 #### Neutral TDA and full response
@@ -176,8 +172,6 @@ eigenvector residual in hartree. Full Davidson uses the same spatial subspace
 for both components and applies the four blocks separately. Dense
 diagonalization is the fallback for complex target Ritz values or failed
 convergence. For a stable full response QuAcK reports the positive branch.
-Davidson accelerates the neutral eigensolve. The dense Fock-space transformation
-for `jojo` still has the size limit given above.
 
 #### Charged-sector and neutral-sector checks
 

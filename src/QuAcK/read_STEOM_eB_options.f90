@@ -1,4 +1,4 @@
-subroutine read_STEOM_eB_options(working_dir,TDA,singlet,triplet,Davidson,nRoots,tolerance,model,minQPWeight,bosonCap, &
+subroutine read_STEOM_eB_options(working_dir,TDA,singlet,triplet,Davidson,nRoots,tolerance,model,minQPWeight, &
                                 jojoNOcc,jojoNVir)
 
   use, intrinsic :: iso_fortran_env, only: iostat_end
@@ -8,17 +8,16 @@ subroutine read_STEOM_eB_options(working_dir,TDA,singlet,triplet,Davidson,nRoots
   character(*),intent(in) :: working_dir
   logical,intent(out) :: TDA,singlet,triplet,Davidson
   character(*),intent(out) :: model
-  integer,intent(out) :: nRoots,bosonCap,jojoNOcc,jojoNVir
+  integer,intent(out) :: nRoots,jojoNOcc,jojoNVir
   double precision,intent(out) :: tolerance,minQPWeight
   character(512) :: line
   character(1) :: flags(4)
-  integer :: unit,status
+  integer :: unit,status,bosonCap
 
   TDA=.false.
   singlet=.true.
   triplet=.true.
   Davidson=.false.
-  bosonCap=5
   jojoNOcc=0
   jojoNVir=0
   nRoots=5
@@ -58,6 +57,7 @@ subroutine read_STEOM_eB_options(working_dir,TDA,singlet,triplet,Davidson,nRoots
     read(line,*,iostat=status) flags,nRoots,tolerance,model,minQPWeight
     if(status /= 0 .and. status /= iostat_end) error stop 'Invalid STEOM-eB minimum QP weight'
     if(status == iostat_end) exit
+    ! Retain the former boson_cap input position for existing orbital-window records.
     read(line,*,iostat=status) flags,nRoots,tolerance,model,minQPWeight,bosonCap
     if(status /= 0 .and. status /= iostat_end) error stop 'Invalid STEOM-eB boson cutoff'
     if(status == iostat_end) exit
@@ -76,7 +76,6 @@ subroutine read_STEOM_eB_options(working_dir,TDA,singlet,triplet,Davidson,nRoots
     error stop 'STEOM-eB minimum QP weight must be in [0,1]'
   if(min(jojoNOcc,jojoNVir)<0) error stop 'jojo_nocc and jojo_nvir must be nonnegative'
   if(model/='jojo' .and. max(jojoNOcc,jojoNVir)>0) error stop 'The jojo orbital window requires model jojo'
-  if(bosonCap<1) error stop 'STEOM-eB boson cutoff must be positive'
   if(nRoots <= 0 .or. .not.ieee_is_finite(tolerance) .or. tolerance <= 0d0) &
     error stop 'STEOM-eB Davidson requires a positive root count and finite positive threshold'
   if(.not.(singlet.or.triplet)) error stop 'STEOM-eB requires at least one spin manifold'
