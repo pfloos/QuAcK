@@ -1,8 +1,9 @@
-subroutine R_STEOM_graph(n,no,m,cap,nb,tol,eps,om,v,eri,target,wantS,wantT,trip,singShift)
-! Finite Fock-space evaluation of the graph-matched normal-ordered exponential.
+subroutine R_STEOM_graph(model,n,no,m,cap,nb,tol,eps,om,v,eri,target,wantS,wantT,trip,singShift)
+! Finite Fock-space evaluation of the normal-ordered STEOM exponential.
 ! Orbitals in this routine are local to the active space. ERIs use physicists' order.
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   implicit none
+  character(*),intent(in) :: model
   integer,intent(in) :: n,no,m,cap,nb
   logical,intent(in) :: wantS,wantT
   double precision,intent(in) :: tol,eps(n),om(m),v(n,n,m),eri(n,n,n,n),target(n*m,n)
@@ -12,8 +13,9 @@ subroutine R_STEOM_graph(n,no,m,cap,nb,tol,eps,om,v,eri,target,wantS,wantT,trip,
   double precision,allocatable :: U(:,:),lu(:,:),ham(:,:),gcols(:,:),states(:,:),probes(:,:)
   double precision,allocatable :: x(:,:),trial(:,:),res(:,:),nextRes(:,:)
   double precision :: alpha,err,energy0,sign1
-  logical :: ok
+  logical :: directGW,ok
 
+  directGW=model=='Johannes'
   ne=4**n
   dim=ne*nb
   allocate(occ(m,nb),up(m,nb),last(nb))
@@ -41,37 +43,20 @@ subroutine R_STEOM_graph(n,no,m,cap,nb,tol,eps,om,v,eri,target,wantS,wantT,trip,
           exit
         end if
       end do
-      if(up(mu,i)==0) error stop 'Incomplete graphGW boson basis'
+      if(up(mu,i)==0) error stop 'Incomplete STEOM-eB boson basis'
     end do
   end do
   ref=2**(2*no)-1
-  allocate(U(dim,dim),lu(dim,dim),piv(dim),x(n*m,n),trial(n*m,n),res(n*m,n),nextRes(n*m,n))
-  x=0d0
-  write(*,'(A,I0,A,I0)') '  graphGW Fock dimension = ',dim,', total boson cutoff = ',cap
-  ! The derivative of Y X^{-1} at the origin is the identity. Track that
-  ! local branch with damped defect correction, enforcing the actual graph error.
-  do stage=1,4
-    call graph_residual(x,stage,res,ok)
-    if(.not.ok) error stop 'Singular graphGW transformation on continuation branch'
-    do it=1,120
-      err=norm2(res)
-      if(err<=tol) exit
-      alpha=1d0
-      do
-        trial=x-alpha*res
-        call graph_residual(trial,stage,nextRes,ok)
-        if(ok) then
-          if(norm2(nextRes)<err) exit
-        end if
-        alpha=alpha/2
-        if(alpha<1d-6) error stop 'graphGW matching stalled on continuation branch'
-      end do
-      x=trial
-      res=nextRes
-    end do
-    if(norm2(res)>tol) error stop 'graphGW graph tolerance not reached'
-  end do
-  write(*,'(A,ES12.4)') '  graphGW norm of Y X^{-1} - C = ',norm2(res)
+  allocate(U(dim,dim),lu(dim,dim),piv(dim))
+  write(*,'(3A,I0,A,I0)') '  ',trim(model),' Fock dimension = ',dim,', total boson cutoff = ',cap
+  if(directGW) then
+    ! Equations (16), (26)-(27): use the charged graph as the coefficients of S.
+    call normal_U(target)
+    lu=U
+    if(.not.factor(lu,piv)) error stop 'Singular Johannes normal-ordered exponential'
+  else
+    call match_graph()
+  end if
   allocate(ham(dim,dim))
   call build_hamiltonian()
   allocate(states(dim,1+m*(merge(1,0,wantS)+merge(1,0,wantT))))
@@ -92,12 +77,12 @@ subroutine R_STEOM_graph(n,no,m,cap,nb,tol,eps,om,v,eri,target,wantS,wantT,trip,
   end do
   ham=matmul(ham,U)
   call dgetrs('N',dim,dim,lu,dim,piv,ham,dim,info)
-  if(info/=0 .or. .not.all(ieee_is_finite(ham))) error stop 'graphGW Hamiltonian transformation failed'
+  if(info/=0 .or. .not.all(ieee_is_finite(ham))) error stop 'STEOM-eB Hamiltonian transformation failed'
   call print_charged_residual()
   gcols=matmul(ham,states)
   energy0=gcols(ref+1,1)
   gcols=gcols-energy0*states
-  write(*,'(A,ES12.4)') '  graphGW reference residual (Eh) = ',norm2(gcols(:,1))
+  write(*,'(A,ES12.4)') '  '//trim(model)//' reference residual (Eh) = ',norm2(gcols(:,1))
   trip=0d0
   if(wantT) trip=matmul(transpose(states(:,2:1+m)),gcols(:,2:1+m))
   if(wantS) then
@@ -105,6 +90,35 @@ subroutine R_STEOM_graph(n,no,m,cap,nb,tol,eps,om,v,eri,target,wantS,wantT,trip,
     singShift=matmul(transpose(states(:,k:)),gcols(:,k:))-trip
   end if
 contains
+  subroutine match_graph()
+    allocate(x(n*m,n),trial(n*m,n),res(n*m,n),nextRes(n*m,n))
+    x=0d0
+    ! The derivative of Y X^{-1} at the origin is the identity. Track that
+    ! local branch with damped defect correction, enforcing the actual graph error.
+    do stage=1,4
+      call graph_residual(x,stage,res,ok)
+      if(.not.ok) error stop 'Singular graphGW transformation on continuation branch'
+      do it=1,120
+        err=norm2(res)
+        if(err<=tol) exit
+        alpha=1d0
+        do
+          trial=x-alpha*res
+          call graph_residual(trial,stage,nextRes,ok)
+          if(ok) then
+            if(norm2(nextRes)<err) exit
+          end if
+          alpha=alpha/2
+          if(alpha<1d-6) error stop 'graphGW matching stalled on continuation branch'
+        end do
+        x=trial
+        res=nextRes
+      end do
+      if(norm2(res)>tol) error stop 'graphGW graph tolerance not reached'
+    end do
+    write(*,'(A,ES12.4)') '  graphGW norm of Y X^{-1} - C = ',norm2(res)
+  end subroutine
+
   subroutine field(det,orb,create,sgn)
     integer,intent(inout) :: det
     integer,intent(in) :: orb
@@ -148,7 +162,7 @@ contains
         end do
       end do
     end do
-    write(*,'(A,ES12.4)') '  graphGW projected charged QP residual (Eh) = ',sqrt(weight)
+    write(*,'(A,ES12.4)') '  '//trim(model)//' projected charged QP residual (Eh) = ',sqrt(weight)
   end subroutine
 
   subroutine normal_U(coeff)
@@ -174,8 +188,10 @@ contains
             h=coeff((row-1)*m+mode,col)
             if(row>no) Acoef=h
             if(row<=no) Bcoef=h
-            if(max(row,col)<=no) Acoef=-coeff((col-1)*m+mode,row)
-            if(min(row,col)>no) Bcoef=-coeff((col-1)*m+mode,row)
+            if(.not.directGW) then
+              if(max(row,col)<=no) Acoef=-coeff((col-1)*m+mode,row)
+              if(min(row,col)>no) Bcoef=-coeff((col-1)*m+mode,row)
+            end if
             if(Acoef==0d0 .and. Bcoef==0d0) cycle
             do s=0,1
               do r=0,ne-1
@@ -309,6 +325,7 @@ contains
     one=0d0
     do p=1,n
       one(p,p)=eps(p)
+      if(directGW) cycle
       do q=1,n
         do j=1,no
           one(p,q)=one(p,q)-2*eri(p,j,q,j)+eri(p,j,j,q)
@@ -327,6 +344,7 @@ contains
             call field(out,2*(p-1)+sp,.true.,sgn)
             el(out+1,det+1)=el(out+1,det+1)+sgn*one(p,q)
             couple(out+1,det+1,:)=couple(out+1,det+1,:)+sgn*v(p,q,:)
+            if(directGW) cycle
             do r=1,n
               do s=1,n
                 do sq=0,1
@@ -370,11 +388,11 @@ integer function STEOM_graph_boson_dimension(n,m,cap) result(nb)
   integer,parameter :: maxDim=2048
   integer :: k,ne
   ! Four spin occupations per spatial orbital and binomial(m+cap,cap) boson states.
-  if(n>5) error stop 'graphGW exceeds dense Fock-space capacity; reduce the active space'
+  if(n>5) error stop 'Finite STEOM-eB exceeds dense Fock-space capacity; reduce the active space'
   ne=4**n
   nb=1
   do k=1,cap
-    if(dble(nb)*(dble(m)+k)/k > maxDim/ne) error stop 'graphGW exceeds 2048 Fock states; reduce active space or boson cap'
+    if(dble(nb)*(dble(m)+k)/k > maxDim/ne) error stop 'Finite STEOM-eB exceeds 2048 Fock states; reduce active space or boson cap'
     nb=nb*(m+k)/k
   end do
 end function

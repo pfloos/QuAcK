@@ -63,12 +63,12 @@ subroutine read_STEOM_eB_options(working_dir,TDA,singlet,triplet,Davidson,nRoots
   end do
   close(unit)
 
-  if(model /= 'COT2' .and. model /= 'legacy' .and. model /= 'osCOT' .and. model /= 'graphGW') &
-    error stop 'Expected COT2, legacy, osCOT or graphGW for the STEOM-eB model'
+  if(model /= 'COT2' .and. model /= 'legacy' .and. model /= 'osCOT' .and. model /= 'graphGW' .and. model /= 'Johannes') &
+    error stop 'Expected COT2, legacy, osCOT, graphGW or Johannes for the STEOM-eB model'
   if(.not.ieee_is_finite(minQPWeight) .or. minQPWeight < 0d0 .or. minQPWeight > 1d0) &
     error stop 'STEOM-eB minimum QP weight must be in [0,1]'
-  if(minQPWeight > 0d0 .and. model /= 'osCOT' .and. model /= 'graphGW') &
-    error stop 'A QP weight cutoff requires osCOT or graphGW'
+  if(minQPWeight > 0d0 .and. model /= 'osCOT' .and. model /= 'graphGW' .and. model /= 'Johannes') &
+    error stop 'A QP weight cutoff requires osCOT, graphGW or Johannes'
   if(bosonCap<1) error stop 'STEOM-eB boson cutoff must be positive'
   if(nRoots <= 0 .or. .not.ieee_is_finite(tolerance) .or. tolerance <= 0d0) &
     error stop 'STEOM-eB Davidson requires a positive root count and finite positive threshold'

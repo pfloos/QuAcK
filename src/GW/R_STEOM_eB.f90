@@ -17,13 +17,18 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
 
   integer :: nAct,nOcc,i,j,a,b,ia,jb,p,q,mode
   integer,external :: STEOM_graph_boson_dimension
+  logical :: finiteFock
   integer :: nBosonStates
   integer,allocatable :: keptPairs(:)
   double precision :: ec,omega,delta,plus,minus,poleTolerance,denominator
   double precision,allocatable :: aph(:,:),bph(:,:),singletShift(:,:),om(:),xpY(:,:),xmY(:,:),rho(:,:,:)
   double precision,allocatable :: energies(:),coupling(:,:),weighted(:,:),vertex(:,:),selfEnergy(:,:)
 
+  finiteFock=model=='graphGW' .or. model=='Johannes'
   select case(model)
+  case('Johannes')
+    write(*,'(/,A)') 'STEOM-eB (Johannes, direct joint GW amplitudes, pure electron-boson Hamiltonian, forward singles)'
+    write(*,'(A,L1)') '  TDA screening: ',TDA_W
   case('graphGW')
     write(*,'(/,A)') 'STEOM-eB (graph-matched joint GW, finite Fock space, forward singles)'
     write(*,'(A,L1)') '  TDA screening: ',TDA_W
@@ -44,7 +49,7 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
 
   nAct=nOrb-nC-nR
   nOcc=nO-nC
-  if(model=='graphGW') nBosonStates=STEOM_graph_boson_dimension(nAct,nS,bosonCap)
+  if(finiteFock) nBosonStates=STEOM_graph_boson_dimension(nAct,nS,bosonCap)
   energies=eHF(nC+1:nOrb-nR)
 
   allocate(aph(nS,nS),bph(nS,nS),om(nS),xpY(nS,nS),xmY(nS,nS))
@@ -57,24 +62,26 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
   allocate(rho(nOrb,nOrb,nS))
   call RGW_excitation_density(nOrb,nC,nO,nR,nS,ERI,xpY,rho)
   deallocate(xpY,xmY)
-  ! Start from the triplet CIS matrix. The bare singlet shift is 2(ia|jb).
-  call phRLR_A(2,.false.,nOrb,nC,nO,nV,nR,nS,1d0,eHF,ERI,aph)
   allocate(singletShift(merge(nS,0,singlet),merge(nS,0,singlet)))
-  if(singlet) call phRLR_B(1,.true.,nOrb,nC,nO,nV,nR,nS,1d0,ERI,singletShift)
+  if(.not.finiteFock) then
+    ! Analytical models start from triplet CIS and the bare singlet shift.
+    call phRLR_A(2,.false.,nOrb,nC,nO,nV,nR,nS,1d0,eHF,ERI,aph)
+    if(singlet) call phRLR_B(1,.true.,nOrb,nC,nO,nV,nR,nS,1d0,ERI,singletShift)
+  end if
   if(model /= 'legacy') then
     if(model == 'osCOT' .and. singlet) then
       call phRLR_B(1,.false.,nOrb,nC,nO,nV,nR,nS,1d0,ERI,bph)
     else
       deallocate(bph)
     end if
-    if(model=='graphGW') then
+    if(finiteFock) then
       block
         double precision,allocatable :: graph(:,:)
         call joint_COT_amplitudes(graph)
         if(allocated(keptPairs)) then
           if(size(keptPairs)==0) return
         end if
-        call R_STEOM_graph(nAct,nOcc,nS,bosonCap,nBosonStates,chargedTolerance,energies,om, &
+        call R_STEOM_graph(model,nAct,nOcc,nS,bosonCap,nBosonStates,chargedTolerance,energies,om, &
                            sqrt(2d0)*rho(nC+1:nOrb-nR,nC+1:nOrb-nR,:), &
                            ERI(nC+1:nOrb-nR,nC+1:nOrb-nR,nC+1:nOrb-nR,nC+1:nOrb-nR),graph,singlet,triplet,aph,singletShift)
       end block
@@ -204,7 +211,7 @@ contains
       write(*,'(A,I0)') 'STEOM-eB joint osCOT wave operator failed with info = ',info
       error stop 'Cannot construct joint osCOT amplitudes for STEOM-eB'
     end if
-    if(model=='graphGW') then
+    if(finiteFock) then
       write(*,'(A)') '  Joint osCOT roots:     orbital       energy (Eh)        QP weight'
       do q=1,nAct
         write(*,'(22X,I9,2F17.8)') nC+q,poles(q),weights(q)

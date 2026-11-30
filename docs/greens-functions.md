@@ -110,7 +110,7 @@ Select the model, spin manifolds, and solver in `input/options`.
             F   T       T       F         5       1.0e-8   COT2  0.0           5
 ```
 
-For `osCOT` and `graphGW`, the optional `min_QP_weight` retains a neutral pair only when
+For `osCOT`, `graphGW`, and `Johannes`, the optional `min_QP_weight` retains a neutral pair only when
 both assigned GW roots have total physical-space weight at least the cutoff.
 The weights are sums over all active one-particle components of each normalized
 charged root. Screening and the charged osCOT transformation use the full active
@@ -153,7 +153,7 @@ electronic singles block. QuAcK reports the residual singlet
 single-to-pure-boson coupling in both directions at the same order.
 
 Set `Davidson = T` for the lowest `n_roots` in each selected manifold, up
-to the singles-space dimension. For `COT2`, `osCOT`, and `graphGW`, the threshold is the Euclidean
+to the singles-space dimension. For `COT2`, `osCOT`, `graphGW`, and `Johannes`, the threshold is the Euclidean
 right Ritz residual in hartree. The matrix is generally non-Hermitian.
 QuAcK switches to a dense general eigensolver if Davidson encounters a
 complex target or fails to converge and reports any significant imaginary
@@ -195,6 +195,28 @@ power through fermionic termination within this finite representation. This
 dense implementation supports small active spaces with at most 2048 Fock
 states, counting \(4^{n_{\rm act}}\binom{n_{\rm modes}+n_{\rm cap}}{n_{\rm cap}}\).
 The QP weight cutoff reduces the final singles space only.
+
+#### Johannes’s direct GW transformation
+
+Select `Johannes` in the model column to use the electron–boson Hamiltonian
+of Eq. (11) in *Simplified Fock-Space Coupled-Cluster Approaches*. The
+one-body term uses the canonical RHF energies. The interaction consists of
+the electron–boson vertex alone, so the zero-vertex singles energies are
+the RHF orbital gaps. This differs from the CIS limit of the earlier models.
+
+The selected joint GW eigenvectors give \(s=R_QR_P^{-1}\) [Eqs. (26)–(27)].
+For each screening mode, the occupied rows of \(s^\nu\) multiply boson
+annihilation and the virtual rows multiply creation [Eq. (16)]. All active
+orbital columns participate in both terms. QuAcK evaluates the normal-ordered
+exponential of Eq. (15) in the finite Fock basis, then projects the
+reference-subtracted Hamiltonian onto forward electronic singles. This
+evaluation includes the terms beyond the partial expansion in Eqs. (29)–(30).
+
+The spin, screening, charged and neutral solver settings, QP weight filter,
+boson cutoff and 2048-state limit are the same as for `graphGW`. The charged
+amplitudes enter directly. The printed Bloch residual measures Eq. (26)
+in the GW supermatrix. The projected charged QP residual measures Eq. (19)
+after the Fock-space transformation and can be finite.
 
 #### Charged-sector and neutral-sector checks
 
