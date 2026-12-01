@@ -106,8 +106,8 @@ Enable `RHF` and set the STEOM-eB flag in `input/methods` alongside the COT row.
 Select the model, spin manifolds, and solver in `input/options`.
 
 ```text
-# STEOM-eB: TDA singlet triplet Davidson n_roots threshold model min_QP_weight jojo_nocc jojo_nvir
-            F   T       T       F         5       1.0e-8   1     0.0           0         0
+# STEOM-eB: TDA singlet triplet Davidson n_roots threshold model min_QP_weight
+            F   T       T       F         5       1.0e-8   1     0.0
 ```
 
 Model `1` selects `osCOT` (default) and model `2` selects `jojo`. Both start with RHF and
@@ -134,15 +134,8 @@ uses the entire active space.
   operator supplies the vacuum-to-double and double-to-vacuum blocks. The
   zero-vertex limits are CIS in TDA and TDHF in full response.
 
-  By default `jojo` uses all available orbitals. The optional `jojo_nocc`
-  and `jojo_nvir` fields restrict the screening, GW amplitudes, and neutral
-  response to orbitals nearest the HOMO and LUMO. Use zero for all available
-  orbitals on either side. This row uses two occupied orbitals and one
-  virtual orbital.
-
-  ```text
-  F T T T 5 1.0e-8 2 0.0 2 1
-  ```
+Both models use the molecular active space. The `nCore` and `nRyd` fields
+of `input/molecule` control frozen occupied and excluded virtual orbitals.
 
 #### Neutral TDA and full response
 
