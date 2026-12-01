@@ -20,12 +20,10 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
   double precision,allocatable :: energies(:),graph(:,:),couplings(:,:,:,:),dressing(:,:)
 
   logical :: convert,transformKernel
-  character(6),parameter :: modelNames(3)=[character(6) :: 'osCOT','jojo','custom']
-
   convert=generator>=3
   transformKernel=transformWN .and. max(order1b,order2b)==2
-  write(*,'(/,2A)') 'STEOM-eB model = ',trim(modelNames(model))
-  if(model==3) write(*,'(A,I0,A,I0,A,2(I0,1X),A,L1)') '  Generator: ',generator, &
+  write(*,'(/,A,I0)') 'STEOM-eB model = ',model
+  write(*,'(A,I0,A,I0,A,2(I0,1X),A,L1)') '  Generator: ',generator, &
     '  Linear 1-body: ',linear1b,'  1-/2-body orders: ',order1b,order2b,' Transform W_N: ',transformWN
   write(*,'(A,L1,A,L1)') '  TDA response: ',TDA,'   TDA screening: ',TDA_W
   if(nS == 0) then
@@ -36,10 +34,7 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
   nAct=nOrb-nC-nR
   nOcc=nO-nC
   nVir=nAct-nOcc
-  if(model==2) then
-    write(*,'(A,I0,A,I0,A,I0,A,I0)') '  jojo active orbitals ',nC+1,'-',nOrb-nR,', occupied = ',nOcc, &
-                                     ', virtual = ',nAct-nOcc
-  end if
+  write(*,'(A,I0,A,I0,A,I0,A,I0)') '  Active orbitals ',nC+1,'-',nOrb-nR,', occupied = ',nOcc,', virtual = ',nVir
   energies=eHF(nC+1:nOrb-nR)
 
   allocate(aph(nS,nS),bph(nS,nS),om(nS),xpY(nS,nS),xmY(nS,nS))
@@ -52,7 +47,7 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
   allocate(rho(nOrb,nOrb,nS))
   call RGW_excitation_density(nOrb,nC,nO,nR,nS,ERI,xpY,rho)
   deallocate(xpY,xmY)
-  call joint_COT_amplitudes(graph)
+  call joint_GW_amplitudes(graph)
   if(allocated(keptPairs)) then
     if(size(keptPairs)==0) return
   end if
@@ -100,7 +95,7 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
 
 contains
 
-  subroutine joint_COT_amplitudes(graph)
+  subroutine joint_GW_amplitudes(graph)
     double precision,allocatable,intent(out) :: graph(:,:)
     double precision,allocatable :: fock(:,:),B(:,:),D(:),poles(:),weights(:)
     double precision :: condition,residual,crossFromHoles,crossFromParticles
@@ -120,10 +115,10 @@ contains
     call RGW_COT_wave_operator(chargedDavidson,chargedTolerance,nAct,nAux,fock,B,D,energies,0d0, &
                               poles,graph,weights,condition,residual,info)
     if(info /= 0) then
-      write(*,'(A,I0)') 'STEOM-eB joint osCOT wave operator failed with info = ',info
-      error stop 'Cannot construct joint osCOT amplitudes for STEOM-eB'
+      write(*,'(A,I0)') 'STEOM-eB joint GW wave operator failed with info = ',info
+      error stop 'Cannot construct joint GW amplitudes for STEOM-eB'
     end if
-    write(*,'(A)') '  Joint osCOT roots:     orbital       energy (Eh)        QP weight'
+    write(*,'(A)') '  Joint GW roots:        orbital       energy (Eh)        QP weight'
     do q=1,nAct
       write(*,'(22X,I9,2F17.8)') nC+q,poles(q),weights(q)
     end do
@@ -149,9 +144,9 @@ contains
     last=nOcc*nS
     crossFromHoles=norm2(graph(first:nAux,1:nOcc))
     crossFromParticles=norm2(graph(1:last,nOcc+1:nAct))
-    write(*,'(A,ES12.4)') '  Joint osCOT Bloch residual (Eh) = ',residual
-    write(*,'(A,2ES12.4)') '  Joint osCOT cross-block norms (hole, particle) = ',crossFromHoles,crossFromParticles
-  end subroutine joint_COT_amplitudes
+    write(*,'(A,ES12.4)') '  Joint GW Bloch residual (Eh) = ',residual
+    write(*,'(A,2ES12.4)') '  Joint GW cross-block norms (hole, particle) = ',crossFromHoles,crossFromParticles
+  end subroutine joint_GW_amplitudes
 
   subroutine assemble_singles()
     double precision,allocatable :: Vmode(:,:),amplitudes(:,:),creation(:,:),annihilation(:,:),commutator(:,:)
@@ -166,7 +161,7 @@ contains
     else
       allocate(basis(nS,0),gaps(0))
     end if
-    nMixed=merge(nS,0,(singlet.and.model/=2).or.convert)
+    nMixed=merge(nS,0,singlet.or.convert)
     allocate(rightMixed(nMixed),leftMixed(nMixed),bareCoupling(nMixed),x(nMixed),y(nMixed))
     forwardNorm=0d0
     reverseNorm=0d0

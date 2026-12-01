@@ -38,6 +38,7 @@ def run_case(directory, atoms, charge, references):
             else:
                 command = [str(ROOT / "bin/QuAcK"), str(directory)]
             output = subprocess.check_output(command, env=env, stderr=subprocess.STDOUT, text=True)
+            assert f"STEOM-eB model = {str(model).split()[0]}\n" in output
             if davidson == "T":
                 assert output.count("roots, iterations =") >= 2 and "switching to dense" not in output
             # QuAcK prints triplets first, then singlets.
@@ -48,15 +49,16 @@ def run_case(directory, atoms, charge, references):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         run_case(Path(tmp)/"h2", "H 0 0 0\nH 0 0 .74", 0,
-                 {(1, "T"): [16.953569, 25.807466], (1, "F"): [16.491917, 25.506570],
-                  (2, "T"): [16.94707660, 24.80587921], (2, "F"): [16.485242, 24.492682],
-                  ("1 0.0 2 2 2 2 F 0", "F"): [16.491917, 25.506570],
+                 {(1, "T"): [16.94707660, 24.80587921], (1, "F"): [16.485242, 24.492682],
+                  (2, "T"): [17.059865, 25.695474], (2, "F"): [16.608733, 25.398197],
+                  ("1 0.0 2 2 2 2 T 0", "F"): [16.485242, 24.492682],
                   ("3 0.0 1 2 2 2 T", "T"): [17.05986518, 25.69547382],
                   ("3 0.0 3 2 2 2 F 1", "T"): [16.95356949, 19.31993781]})
         run_case(Path(tmp)/"heh", "He 0 0 0\nH 0 0 .8", 1,
-                 {(1, "T"): [20.358991, 27.519073], (1, "F"): [20.092474, 27.322488],
-                  (2, "T"): [20.376194, 26.943096], (2, "F"): [20.109905, 26.742278],
-                  ("2 0.0 4 2 2 2 T 1", "T"): [20.376194, 26.943096],
+                 {(1, "T"): [20.376194, 26.943096], (1, "F"): [20.109905, 26.742278],
+                  (2, "T"): [20.428686, 27.541783], (2, "F"): [20.171619, 27.351651],
+                  ("2 0.0 4 1 1 1 F 1", "T"): [20.428686, 27.541783],
+                  ("3 0.0 2 2 2 2 T", "F"): [20.171619, 27.351651],
                   ("3 0.0 2 2 2 2 F", "F"): [20.092474, 27.322488],
                   ("3 0.0 1 1 1 1 F", "T"): [20.376194, 26.943096],
                   ("3 0.0 4 2 2 2 T 1", "F"): [20.50572239, 24.36922307],

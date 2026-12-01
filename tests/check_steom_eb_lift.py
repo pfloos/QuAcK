@@ -1,4 +1,4 @@
-"""Finite Fock-space reference for the joint osCOT lift (real, two spatial orbitals).
+"""Finite Fock-space reference for the joint GW wave operator (real, two spatial orbitals).
 
 Run with python tests/check_steom_eb_lift.py. Requires NumPy, SciPy and PySCF.
 Positive EA-sector poles here denote positive electron-addition energies.

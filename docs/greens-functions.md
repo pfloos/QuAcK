@@ -28,7 +28,7 @@ routes are `G0F3`, `evGF3`, and `psdG0F3`. See the catalogue for driver coverage
 | `scGW` | Fully self-consistent GW on the imaginary axis | R and a dedicated Bogoliubov branch |
 | `osCOT` | One-shot correlated orbital theory based on the GW supermatrix | R |
 | `scCOT` | Quasiparticle self-consistent correlated orbital theory | R |
-| `STEOM-eB` | Neutral excitation energies with the osCOT and jojo electron–boson models | R |
+| `STEOM-eB` | Neutral excitation energies from a GW-derived electron–boson Hamiltonian | R |
 
 Enable `RHF` and put the COT methods row above the test row in `input/methods`.
 
@@ -107,13 +107,14 @@ Select the model, spin manifolds, and solver in `input/options`.
 
 ```text
 # STEOM-eB: TDA singlet triplet Davidson n_roots threshold model min_QP_weight generator linear_1b order_1b order_2b transform_WN conversion_roots
-            F   T       T       F        5       1.0e-8   1     0.0           2         2         2        2        F            0
+            F   T       T       F        5       1.0e-8   1     0.0           1         1         1        1        F            0
 ```
 
-Model `1` selects `osCOT` (default), model `2` selects `jojo`, and model `3`
-enables a custom generator and kernel. The fields after `min_QP_weight` are
-optional for presets and take effect with model `3`. The template fills them
-with the values for `osCOT`.
+Models `1` (default) and `2` use the preset values below. Model `3` reads the
+generator and kernel settings from the six fields after `min_QP_weight`.
+The response, spin selection, Davidson settings, and minimum QP weight can
+be set independently for every model. The template shows the model `1`
+values in the last six fields.
 All models obtain the four amplitude blocks of \(s=R_QR_P^{-1}\) from the
 selected roots of a joint one-shot GW supermatrix. The standalone COT method
 flag is optional. The GW option `TDA_W` controls the screening. The Davidson
@@ -125,14 +126,14 @@ virtual orbitals.
 
 #### Custom generator and kernel
 
-| Field | Values | `osCOT` preset | `jojo` preset |
+| Field | Values | Model `1` | Model `2` |
 |---|---|---:|---:|
-| `generator` | `1` Johannes, `2` Johannes with same-space transpose partners, `3` Johannes with neutral conversion blocks, `4` both additions | 2 | 1 |
-| `linear_1b` | `1` Johannes's Eq. (29), \(gs\), or `2` complete one-body Wick contraction for the chosen generator | 2 | 1 |
-| `order_1b` | `1` linear in \(S\), `2` through \(S^2\) in the one-body term | 2 | 1 |
-| `order_2b` | `1` linear in \(S\), `2` through \(S^2\) in the two-body term | 2 | 1 |
-| `transform_WN` | `F` bare \(W_N\), `T` bare \(W_N\) plus its quadratic correction in the ranks set to order `2` | F | F |
-| `conversion_roots` | Positive number of lowest CIS singlets for generators `3` and `4`; omit or set to `0` for `1` and `2` | 0 | 0 |
+| `generator` | `1` basic GW generator, `2` adds same-space transpose partners, `3` adds neutral conversion blocks, `4` adds both | 1 | 2 |
+| `linear_1b` | `1` Johannes's Eq. (29), \(gs\), or `2` complete one-body Wick contraction for the chosen generator | 1 | 2 |
+| `order_1b` | `1` linear in \(S\), `2` through \(S^2\) in the one-body term | 1 | 2 |
+| `order_2b` | `1` linear in \(S\), `2` through \(S^2\) in the two-body term | 1 | 2 |
+| `transform_WN` | `F` bare \(W_N\), `T` bare \(W_N\) plus its quadratic correction in the ranks set to order `2` | F | T |
+| `conversion_roots` | Positive number of lowest CIS singlets for generators `3` and `4`. Omit or set to `0` for `1` and `2`. | 0 | 0 |
 
 For example, select the combined generator, complete contractions through
 \(S^2\), and transformed \(W_N\), targeting five CIS singlets for the
@@ -205,7 +206,7 @@ GW poles with the charged spectra of the parent Hamiltonian.
 The reference solver fits a normal-ordered exponential with independent boson
 creation and annihilation amplitudes multiplying spin-summed electronic
 one-body operators and pair excitations/de-excitations. It simultaneously
-matches the osCOT graph and zeros the selected charged commutator elements.
+matches the joint GW wave operator and zeros the selected charged commutator elements.
 A separate diagnostic supplies the exact finite-space ground state as the
 reference column. Even then the charged constraints admit different projected
 singlet matrix elements. The script also tests imposing the forward
