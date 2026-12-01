@@ -107,11 +107,13 @@ Select the model, spin manifolds, and solver in `input/options`.
 
 ```text
 # STEOM-eB: TDA singlet triplet Davidson n_roots threshold model min_QP_weight generator linear_1b order_1b order_2b transform_WN conversion_roots
-            F   T       T       F        5       1.0e-8   1     0.0
+            F   T       T       F        5       1.0e-8   1     0.0           2         2         2        2        F            0
 ```
 
 Model `1` selects `osCOT` (default), model `2` selects `jojo`, and model `3`
-enables a custom generator and kernel. The preset rows end at `min_QP_weight`.
+enables a custom generator and kernel. The fields after `min_QP_weight` are
+optional for presets and take effect with model `3`. The template fills them
+with the values for `osCOT`.
 All models obtain the four amplitude blocks of \(s=R_QR_P^{-1}\) from the
 selected roots of a joint one-shot GW supermatrix. The standalone COT method
 flag is optional. The GW option `TDA_W` controls the screening. The Davidson

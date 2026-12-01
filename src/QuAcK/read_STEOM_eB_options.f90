@@ -62,28 +62,32 @@ subroutine read_STEOM_eB_options(working_dir,TDA,singlet,triplet,Davidson,nRoots
     read(line,*,iostat=status) flags,nRoots,tolerance,model,minQPWeight
     if(status /= 0 .and. status /= iostat_end) error stop 'Invalid STEOM-eB minimum QP weight'
     extra=' '
-    if(model==3) then
-      wnFlag=' '
-      read(line,*,iostat=status) flags,nRoots,tolerance,model,minQPWeight,generator,linear1b,order1b,order2b,wnFlag
-      if(status/=0) error stop 'Custom STEOM-eB requires generator, linear_1b, order_1b, order_2b, and transform_WN'
-      if(wnFlag/='T' .and. wnFlag/='F') error stop 'Expected T or F for STEOM-eB transform_WN'
-      transformWN=wnFlag=='T'
+    read(line,*,iostat=status) flags,nRoots,tolerance,model,minQPWeight,extra
+    if(model/=3 .and. extra==' ') exit
+
+    wnFlag=' '
+    read(line,*,iostat=status) flags,nRoots,tolerance,model,minQPWeight,generator,linear1b,order1b,order2b,wnFlag
+    if(status/=0) error stop 'STEOM-eB custom fields require generator, linear_1b, order_1b, order_2b, and transform_WN'
+    if(wnFlag/='T' .and. wnFlag/='F') error stop 'Expected T or F for STEOM-eB transform_WN'
+    transformWN=wnFlag=='T'
+    read(line,*,iostat=status) flags,nRoots,tolerance,model,minQPWeight,generator,linear1b,order1b,order2b,wnFlag, &
+                              conversionRoots
+    if(status/=0 .and. status/=iostat_end) error stop 'Invalid STEOM-eB conversion_roots'
+    if(status==0) then
+      extra=' '
       read(line,*,iostat=status) flags,nRoots,tolerance,model,minQPWeight,generator,linear1b,order1b,order2b,wnFlag, &
-                                conversionRoots
-      if(status/=0 .and. status/=iostat_end) error stop 'Invalid STEOM-eB conversion_roots'
-      if(status==0) then
-        read(line,*,iostat=status) flags,nRoots,tolerance,model,minQPWeight,generator,linear1b,order1b,order2b,wnFlag, &
-                                  conversionRoots,extra
-      end if
-    else
-      read(line,*,iostat=status) flags,nRoots,tolerance,model,minQPWeight,extra
-      if(extra/=' ') error stop 'Use STEOM-eB model 3 for custom generator and kernel options'
+                                conversionRoots,extra
+      if(extra/=' ') error stop 'Too many STEOM-eB options. Use input/options.default for the current layout'
     end if
-    if(extra/=' ') error stop 'Too many STEOM-eB options. Use input/options.default for the current layout'
     exit
   end do
   close(unit)
 
+  ! Preset values take precedence over the custom fields in the template.
+  if(model/=3) then
+    transformWN=.false.
+    conversionRoots=0
+  end if
   select case(model)
   case(1)
     generator=2
