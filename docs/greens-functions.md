@@ -106,36 +106,60 @@ Enable `RHF` and set the STEOM-eB flag in `input/methods` alongside the COT row.
 Select the model, spin manifolds, and solver in `input/options`.
 
 ```text
-# STEOM-eB: TDA singlet triplet Davidson n_roots threshold model min_QP_weight
-            F   T       T       F         5       1.0e-8   1     0.0
+# STEOM-eB: TDA singlet triplet Davidson n_roots threshold model min_QP_weight generator linear_1b order_1b order_2b transform_WN conversion_roots
+            F   T       T       F        5       1.0e-8   1     0.0
 ```
 
-Model `1` selects `osCOT` (default) and model `2` selects `jojo`. Both start with RHF and
-obtain the four amplitude blocks of \(R_QR_P^{-1}\) from the selected roots
-of a joint one-shot GW supermatrix. The standalone COT method flag is optional.
-The GW option `TDA_W` controls the screening. The Davidson flag and threshold
-on the COT line control the charged solve. A positive `min_QP_weight` retains
-a neutral pair if both parent orbitals meet the cutoff. The charged solve still
-uses the entire active space.
+Model `1` selects `osCOT` (default), model `2` selects `jojo`, and model `3`
+enables a custom generator and kernel. The preset rows end at `min_QP_weight`.
+All models obtain the four amplitude blocks of \(s=R_QR_P^{-1}\) from the
+selected roots of a joint one-shot GW supermatrix. The standalone COT method
+flag is optional. The GW option `TDA_W` controls the screening. The Davidson
+flag and threshold on the COT line control the charged solve. A positive
+`min_QP_weight` retains a neutral pair if both parent orbitals meet the cutoff.
+The charged solve uses the entire active orbital space. The `nCore` and
+`nRyd` fields of `input/molecule` control frozen occupied and excluded
+virtual orbitals.
 
-* `osCOT` retains the residual bare electronic interaction and the existing
-  quadratic electron–boson transformation. The zero-boson correction for each
-  mode is \(E(V)E(K_+)-E(K_-)E(V+[F,K_+]+\Omega K_+)\), where \(E\) denotes
-  a reference-normal-ordered one-body operator. In occupied–virtual order the
-  graph blocks \((h,\ell;t,p)\) give creation coefficients
-  \(K_+=(-h^T,0;t,p)\) and annihilation coefficients \(K_-=(h,\ell;0,-p^T)\).
-  At zero electron–boson coupling the TDA limit is CIS and the full limit is TDHF.
-* `jojo` adds Johannes’s one- and two-body terms from Eqs. (29)–(30) to the
-  bare electronic response. For each mode the one-body correction is
-  \(g^\nu s^\nu\), and the two-body correction is the reference-normal-ordered
-  product of the one-body operators with matrices \(g^\nu\) and
-  \((P_{\rm vir}-P_{\rm occ})s^\nu\). The bare Hartree–exchange kernel is
-  included in the electronic response. For full response, the same two-body
-  operator supplies the vacuum-to-double and double-to-vacuum blocks. The
-  zero-vertex limits are CIS in TDA and TDHF in full response.
+#### Custom generator and kernel
 
-Both models use the molecular active space. The `nCore` and `nRyd` fields
-of `input/molecule` control frozen occupied and excluded virtual orbitals.
+| Field | Values | `osCOT` preset | `jojo` preset |
+|---|---|---:|---:|
+| `generator` | `1` Johannes, `2` Johannes with same-space transpose partners, `3` Johannes with neutral conversion blocks, `4` both additions | 2 | 1 |
+| `linear_1b` | `1` Johannes's Eq. (29), \(gs\), or `2` complete one-body Wick contraction for the chosen generator | 2 | 1 |
+| `order_1b` | `1` linear in \(S\), `2` through \(S^2\) in the one-body term | 2 | 1 |
+| `order_2b` | `1` linear in \(S\), `2` through \(S^2\) in the two-body term | 2 | 1 |
+| `transform_WN` | `F` bare \(W_N\), `T` bare \(W_N\) plus its quadratic correction in the ranks set to order `2` | F | F |
+| `conversion_roots` | Positive number of lowest CIS singlets for generators `3` and `4`; omit or set to `0` for `1` and `2` | 0 | 0 |
+
+For example, select the combined generator, complete contractions through
+\(S^2\), and transformed \(W_N\), targeting five CIS singlets for the
+conversion blocks.
+
+```text
+T T T T 5 1.0e-8 3 0.0 4 2 2 2 T 5
+```
+
+In occupied–virtual order, the generator coefficients for \(b^\dagger\)
+and \(b\) are \(A=(u,x;t,p)\) and \(B=(h,\ell;y,v)\), where
+\((h,\ell;t,p)\) are the four GW blocks. Choices `2` and `4` give
+\(u=-h^T\) and \(v=-p^T\). Choices `3` and `4` determine \(x,y\)
+from the leading neutral singles–pure-boson decoupling equations with the
+bare CIS singlet matrix, including the bare interaction in the
+decoupling equations for either value of `transform_WN`. The target count
+is capped at the number of available pairs after the QP weight filter. It is independent of the
+neutral Davidson root count. QuAcK reports the smallest coupled
+boson–CIS gap and the largest conversion amplitude. A coupled numerical
+degeneracy stops the calculation.
+
+For each mode the complete linear term is
+\(E(g)E(A)-E(B)E(g)\), where \(E\) denotes a reference-normal-ordered
+one-body operator. With \(F\) the diagonal orbital-energy matrix, the quadratic term is
+\(-E(B)E([F,A]+\Omega A)\), with the optional correction
+\(-E(B)[W_N,E(A)]\). QuAcK projects the selected one- and two-body parts
+onto the electronic response. Every setting includes the bare
+Hartree–exchange kernel, giving CIS in TDA and TDHF in full response
+when the electron–boson vertex vanishes.
 
 #### Neutral TDA and full response
 
@@ -168,7 +192,7 @@ convergence. For a stable full response QuAcK reports the positive branch.
 #### Charged-sector and neutral-sector checks
 
 With a built executable, `python tests/check_steom_response.py` checks the
-singlet and triplet roots of both models against independently evaluated
+singlet and triplet roots of the presets and custom settings against independently evaluated
 two-orbital double commutators, using dense and Davidson diagonalization.
 
 Run `python tests/check_steom_eb_lift.py` with PySCF, NumPy and SciPy for a

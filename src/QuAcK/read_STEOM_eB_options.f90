@@ -1,15 +1,16 @@
-subroutine read_STEOM_eB_options(working_dir,TDA,singlet,triplet,Davidson,nRoots,tolerance,model,minQPWeight)
+subroutine read_STEOM_eB_options(working_dir,TDA,singlet,triplet,Davidson,nRoots,tolerance,model,minQPWeight, &
+                                  generator,linear1b,order1b,order2b,transformWN,conversionRoots)
 
   use, intrinsic :: iso_fortran_env, only: iostat_end
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   implicit none
 
   character(*),intent(in) :: working_dir
-  logical,intent(out) :: TDA,singlet,triplet,Davidson
-  integer,intent(out) :: model,nRoots
+  logical,intent(out) :: TDA,singlet,triplet,Davidson,transformWN
+  integer,intent(out) :: model,nRoots,generator,linear1b,order1b,order2b,conversionRoots
   double precision,intent(out) :: tolerance,minQPWeight
   character(512) :: line
-  character(1) :: flags(4),extra
+  character(1) :: flags(4),extra,wnFlag
   integer :: unit,status,comment
 
   TDA=.false.
@@ -20,6 +21,12 @@ subroutine read_STEOM_eB_options(working_dir,TDA,singlet,triplet,Davidson,nRoots
   tolerance=1d-8
   minQPWeight=0d0
   model=1
+  generator=0
+  linear1b=0
+  order1b=0
+  order2b=0
+  conversionRoots=0
+  transformWN=.false.
 
   open(newunit=unit,file=trim(working_dir)//'/input/options',status='old',action='read',iostat=status)
   if(status /= 0) error stop 'Cannot open options for STEOM-eB'
@@ -50,19 +57,53 @@ subroutine read_STEOM_eB_options(working_dir,TDA,singlet,triplet,Davidson,nRoots
     read(line,*,iostat=status) flags,nRoots,tolerance
     if(status /= 0) error stop 'Expected STEOM-eB Davidson root count and threshold'
     read(line,*,iostat=status) flags,nRoots,tolerance,model
-    if(status /= 0 .and. status /= iostat_end) error stop 'Expected STEOM-eB model 1 (osCOT) or 2 (jojo)'
-    if(status == iostat_end) exit
+    if(status /= 0 .and. status /= iostat_end) error stop 'Expected STEOM-eB model 1 (osCOT), 2 (jojo), or 3 (custom)'
+    if(status == iostat_end .and. model/=3) exit
     read(line,*,iostat=status) flags,nRoots,tolerance,model,minQPWeight
     if(status /= 0 .and. status /= iostat_end) error stop 'Invalid STEOM-eB minimum QP weight'
-    if(status == iostat_end) exit
     extra=' '
-    read(line,*,iostat=status) flags,nRoots,tolerance,model,minQPWeight,extra
-    if(extra /= ' ') error stop 'Too many STEOM-eB options. Use input/options.default for the current layout'
+    if(model==3) then
+      wnFlag=' '
+      read(line,*,iostat=status) flags,nRoots,tolerance,model,minQPWeight,generator,linear1b,order1b,order2b,wnFlag
+      if(status/=0) error stop 'Custom STEOM-eB requires generator, linear_1b, order_1b, order_2b, and transform_WN'
+      if(wnFlag/='T' .and. wnFlag/='F') error stop 'Expected T or F for STEOM-eB transform_WN'
+      transformWN=wnFlag=='T'
+      read(line,*,iostat=status) flags,nRoots,tolerance,model,minQPWeight,generator,linear1b,order1b,order2b,wnFlag, &
+                                conversionRoots
+      if(status/=0 .and. status/=iostat_end) error stop 'Invalid STEOM-eB conversion_roots'
+      if(status==0) then
+        read(line,*,iostat=status) flags,nRoots,tolerance,model,minQPWeight,generator,linear1b,order1b,order2b,wnFlag, &
+                                  conversionRoots,extra
+      end if
+    else
+      read(line,*,iostat=status) flags,nRoots,tolerance,model,minQPWeight,extra
+      if(extra/=' ') error stop 'Use STEOM-eB model 3 for custom generator and kernel options'
+    end if
+    if(extra/=' ') error stop 'Too many STEOM-eB options. Use input/options.default for the current layout'
     exit
   end do
   close(unit)
 
-  if(model /= 1 .and. model /= 2) error stop 'Expected STEOM-eB model 1 (osCOT) or 2 (jojo)'
+  select case(model)
+  case(1)
+    generator=2
+    linear1b=2
+    order1b=2
+    order2b=2
+  case(2)
+    generator=1
+    linear1b=1
+    order1b=1
+    order2b=1
+  case(3)
+    if(generator<1 .or. generator>4) error stop 'STEOM-eB generator must be in [1,4]'
+    if(linear1b<1 .or. linear1b>2) error stop 'STEOM-eB linear_1b must be 1 or 2'
+    if(min(order1b,order2b)<1 .or. max(order1b,order2b)>2) error stop 'STEOM-eB operator orders must be 1 or 2'
+    if(generator>=3 .and. conversionRoots<1) error stop 'STEOM-eB generators 3 and 4 require positive conversion_roots'
+    if(generator<3 .and. conversionRoots/=0) error stop 'STEOM-eB conversion_roots applies to generators 3 and 4'
+  case default
+    error stop 'Expected STEOM-eB model 1 (osCOT), 2 (jojo), or 3 (custom)'
+  end select
   if(.not.ieee_is_finite(minQPWeight) .or. minQPWeight < 0d0 .or. minQPWeight > 1d0) &
     error stop 'STEOM-eB minimum QP weight must be in [0,1]'
   if(nRoots <= 0 .or. .not.ieee_is_finite(tolerance) .or. tolerance <= 0d0) &

@@ -1,5 +1,6 @@
 subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,nC,nO,nV,nR,nS,eHF,ERI, &
-                      model,chargedDavidson,chargedTolerance,minQPWeight)
+                      model,chargedDavidson,chargedTolerance,minQPWeight, &
+                      generator,linear1b,order1b,order2b,transformWN,conversionRoots)
 
 ! Restricted neutral response built from the joint one-shot GW wave operator.
 
@@ -8,8 +9,8 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
   implicit none
   include 'parameters.h'
 
-  logical,intent(in) :: TDA_W,TDA,singlet,triplet,Davidson,chargedDavidson
-  integer,intent(in) :: model,nRoots,nOrb,nC,nO,nV,nR,nS
+  logical,intent(in) :: TDA_W,TDA,singlet,triplet,Davidson,chargedDavidson,transformWN
+  integer,intent(in) :: model,nRoots,nOrb,nC,nO,nV,nR,nS,generator,linear1b,order1b,order2b,conversionRoots
   double precision,intent(in) :: tolerance,chargedTolerance,minQPWeight,eHF(nOrb),ERI(nOrb,nOrb,nOrb,nOrb)
 
   integer :: nAct,nOcc,nVir,i,j,a,b,ia,jb,fullSize,spin
@@ -18,10 +19,14 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
   double precision,allocatable :: aph(:,:),bph(:,:),singletShift(:,:),om(:),xpY(:,:),xmY(:,:),rho(:,:,:)
   double precision,allocatable :: energies(:),graph(:,:),couplings(:,:,:,:),dressing(:,:)
 
-  logical :: jojo
+  logical :: convert,transformKernel
+  character(6),parameter :: modelNames(3)=[character(6) :: 'osCOT','jojo','custom']
 
-  jojo=model==2
-  write(*,'(/,2A)') 'STEOM-eB model = ',trim(merge('jojo ','osCOT',jojo))
+  convert=generator>=3
+  transformKernel=transformWN .and. max(order1b,order2b)==2
+  write(*,'(/,2A)') 'STEOM-eB model = ',trim(modelNames(model))
+  if(model==3) write(*,'(A,I0,A,I0,A,2(I0,1X),A,L1)') '  Generator: ',generator, &
+    '  Linear 1-body: ',linear1b,'  1-/2-body orders: ',order1b,order2b,' Transform W_N: ',transformWN
   write(*,'(A,L1,A,L1)') '  TDA response: ',TDA,'   TDA screening: ',TDA_W
   if(nS == 0) then
     write(*,'(A)') '  No active electron-hole pairs.'
@@ -31,7 +36,7 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
   nAct=nOrb-nC-nR
   nOcc=nO-nC
   nVir=nAct-nOcc
-  if(jojo) then
+  if(model==2) then
     write(*,'(A,I0,A,I0,A,I0,A,I0)') '  jojo active orbitals ',nC+1,'-',nOrb-nR,', occupied = ',nOcc, &
                                      ', virtual = ',nAct-nOcc
   end if
@@ -58,8 +63,8 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
   call phRLR_A(2,.false.,nOrb,nC,nO,nV,nR,nS,1d0,eHF,ERI,aph)
   if(singlet) then
     call phRLR_B(1,.true.,nOrb,nC,nO,nV,nR,nS,1d0,ERI,singletShift)
-    call phRLR_B(1,.false.,nOrb,nC,nO,nV,nR,nS,1d0,ERI,bph)
   end if
+  if(singlet.or.convert) call phRLR_B(1,.false.,nOrb,nC,nO,nV,nR,nS,1d0,ERI,bph)
   if(.not.TDA) then
     if(singlet) couplings(:,:,1,1)=bph
     if(triplet) call phRLR_B(2,.false.,nOrb,nC,nO,nV,nR,nS,1d0,ERI,couplings(:,:,1,2))
@@ -69,11 +74,7 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
 
   allocate(dressing(nAct,nAct))
   dressing=0d0
-  if(jojo) then
-    call assemble_jojo_singles(dressing)
-  else
-    call assemble_COT_singles(dressing)
-  end if
+  call assemble_singles()
   do jb=1,nS
     j=(jb-1)/nVir+1
     b=mod(jb-1,nVir)+nOcc+1
@@ -152,63 +153,48 @@ contains
     write(*,'(A,2ES12.4)') '  Joint osCOT cross-block norms (hole, particle) = ',crossFromHoles,crossFromParticles
   end subroutine joint_COT_amplitudes
 
-  subroutine assemble_jojo_singles(dressing)
-    double precision,intent(inout) :: dressing(nAct,nAct)
-    double precision :: Vmode(nAct,nAct),amplitudes(nAct,nAct)
-    integer :: mode
+  subroutine assemble_singles()
+    double precision,allocatable :: Vmode(:,:),amplitudes(:,:),creation(:,:),annihilation(:,:),commutator(:,:)
+    double precision,allocatable :: basis(:,:),gaps(:),activeERI(:,:,:,:),deltaERI(:,:,:,:),hx(:,:)
+    double precision,allocatable :: rightMixed(:),leftMixed(:),bareCoupling(:),x(:),y(:)
+    double precision :: forwardNorm,reverseNorm,minGap,maxAmplitude
+    integer :: mode,i,a,ia,q,nMixed,nTwo
 
-    ! Add Eqs. (29) and (30) to the bare electronic response. The one-body
-    ! contraction g*s is explicit, so the two-body contribution uses only
-    ! the reference-normal-ordered product of g and (P_vir-P_occ)*s.
+    allocate(Vmode(nAct,nAct),amplitudes(nAct,nAct),creation(nAct,nAct),annihilation(nAct,nAct),commutator(nAct,nAct))
+    if(convert) then
+      call conversion_basis(basis,gaps)
+    else
+      allocate(basis(nS,0),gaps(0))
+    end if
+    nMixed=merge(nS,0,(singlet.and.model/=2).or.convert)
+    allocate(rightMixed(nMixed),leftMixed(nMixed),bareCoupling(nMixed),x(nMixed),y(nMixed))
+    forwardNorm=0d0
+    reverseNorm=0d0
+    minGap=huge(1d0)
+    maxAmplitude=0d0
+    if(transformKernel) then
+      activeERI=ERI(nC+1:nOrb-nR,nC+1:nOrb-nR,nC+1:nOrb-nR,nC+1:nOrb-nR)
+      allocate(hx(nAct,nAct))
+      nTwo=merge(nAct,0,order2b==2)
+      allocate(deltaERI(nTwo,nTwo,nTwo,nTwo))
+      deltaERI=0d0
+      call STEOM_eB_hartree_exchange(nAct,nOcc,activeERI,hx)
+    end if
+
     do mode=1,nS
       Vmode=sqrt(2d0)*rho(nC+1:nOrb-nR,nC+1:nOrb-nR,mode)
       if(.not.all(ieee_is_finite(Vmode))) error stop 'Nonfinite STEOM-eB mode couplings'
       amplitudes=graph(mode::nS,:)
-      call dgemm('N','N',nAct,nAct,nAct,1d0,Vmode,nAct,amplitudes,nAct,1d0,dressing,nAct)
-      amplitudes(1:nOcc,:)=-amplitudes(1:nOcc,:)
-      call add_one_body_product(Vmode,amplitudes,1d0)
-    end do
-  end subroutine assemble_jojo_singles
-
-  subroutine assemble_COT_singles(dressing)
-    double precision,intent(inout) :: dressing(nAct,nAct)
-    double precision,allocatable :: Vmode(:,:),creation(:,:),annihilation(:,:),commutator(:,:)
-    double precision,allocatable :: rightMixed(:),leftMixed(:),bareCoupling(:)
-    double precision :: forwardNorm,reverseNorm
-    integer :: mode,i,a,ia,p,q,mu,nMixed
-
-    allocate(Vmode(nAct,nAct),creation(nAct,nAct))
-    allocate(annihilation(nAct,nAct),commutator(nAct,nAct))
-    nMixed=merge(nS,0,singlet)
-    allocate(rightMixed(nMixed),leftMixed(nMixed),bareCoupling(nMixed))
-    forwardNorm=0d0
-    reverseNorm=0d0
-    do mode=1,nS
-      Vmode=sqrt(2d0)*rho(nC+1:nOrb-nR,nC+1:nOrb-nR,mode)
-      if(.not.all(ieee_is_finite(Vmode))) error stop 'Nonfinite STEOM-eB mode couplings'
-
       creation=0d0
-      ! Embed all four graph blocks as the coefficients of a one-boson
-      ! generator. Leave the unprescribed neutral conversion blocks zero.
       annihilation=0d0
-      do q=1,nOcc
-        mu=(q-1)*nS+mode
-        creation(1:nOcc,q)=-graph(mu,1:nOcc)
-        annihilation(q,:)=graph(mu,:)
-      end do
-      do p=nOcc+1,nAct
-        mu=(p-1)*nS+mode
-        creation(p,:)=graph(mu,:)
-        annihilation(nOcc+1:nAct,p)=-graph(mu,nOcc+1:nAct)
-      end do
-      do q=1,nAct
-        commutator(:,q)=Vmode(:,q)+(om(mode)+energies-energies(q))*creation(:,q)
-      end do
-      ! The zero-boson correction is E(V) E(A) - E(B) E(C),
-      ! with A and B the creation and annihilation amplitudes and
-      ! C = V + [F,A] + Omega*A. Keep terms through degree two in V and K.
-      call add_one_body_product(annihilation,commutator,-1d0,dressing)
-      if(singlet) then
+      creation(nOcc+1:nAct,:)=amplitudes(nOcc+1:nAct,:)
+      annihilation(1:nOcc,:)=amplitudes(1:nOcc,:)
+      if(mod(generator,2)==0) then
+        creation(1:nOcc,1:nOcc)=-transpose(amplitudes(1:nOcc,1:nOcc))
+        annihilation(nOcc+1:nAct,nOcc+1:nAct)=-transpose(amplitudes(nOcc+1:nAct,nOcc+1:nAct))
+      end if
+
+      if(nMixed>0) then
         do i=1,nOcc
           do a=nOcc+1,nAct
             ia=(i-1)*nVir+a-nOcc
@@ -217,10 +203,18 @@ contains
             bareCoupling(ia)=Vmode(i,a)
           end do
         end do
-        ! [W_N,K] contracts the mixed amplitudes with the bare singlet
-        ! TDHF B block. The pure bosons are outside the final singles space.
         rightMixed=bareCoupling+matmul(bph,rightMixed)
         leftMixed=bareCoupling-matmul(bph,leftMixed)
+        if(convert) then
+          call solve_conversion(mode,basis,gaps,rightMixed,leftMixed,x,y,minGap,maxAmplitude)
+          do i=1,nOcc
+            do a=nOcc+1,nAct
+              ia=(i-1)*nVir+a-nOcc
+              creation(i,a)=x(ia)
+              annihilation(a,i)=y(ia)
+            end do
+          end do
+        end if
         if(allocated(keptPairs)) then
           forwardNorm=hypot(forwardNorm,norm2(rightMixed(keptPairs)))
           reverseNorm=hypot(reverseNorm,norm2(leftMixed(keptPairs)))
@@ -229,26 +223,134 @@ contains
           reverseNorm=hypot(reverseNorm,norm2(leftMixed))
         end if
       end if
-      call add_one_body_product(Vmode,creation,1d0,dressing)
+
+      ! P_0[V,S]P_0 = E(g) E(A) - E(B) E(g). In the Eq. (29) convention
+      ! replace just its one-body Wick contractions by g*s.
+      if(linear1b==1) call dgemm('N','N',nAct,nAct,nAct,1d0,Vmode,nAct,amplitudes,nAct,1d0,dressing,nAct)
+      call add_one_body_product(Vmode,creation,1d0,linear1b==2,.true.)
+      call add_one_body_product(annihilation,Vmode,-1d0,linear1b==2,.true.)
+
+      if(max(order1b,order2b)==2) then
+        do q=1,nAct
+          commutator(:,q)=(om(mode)+energies-energies(q))*creation(:,q)
+        end do
+        call add_one_body_product(annihilation,commutator,-1d0,order1b==2,order2b==2)
+      end if
+      if(transformKernel) then
+        call STEOM_eB_WN(nAct,nOcc,activeERI,hx,creation,annihilation,order1b,order2b,commutator,dressing,deltaERI)
+        call add_one_body_product(annihilation,commutator,-1d0,order1b==2,order2b==2)
+      end if
     end do
 
-    if(nMixed > 0) write(*,'(A,2ES12.4)') &
+    if(transformKernel.and.order2b==2) call add_two_body_tensor(deltaERI)
+    if(convert) then
+      write(*,'(A,I0,A,ES12.4)') '  Neutral conversion targets: ',size(gaps),', maximum amplitude = ',maxAmplitude
+      if(minGap<huge(1d0)) write(*,'(A,ES12.4)') '  Smallest coupled neutral conversion gap (Eh) = ',minGap
+    end if
+    if(nMixed>0) write(*,'(A,2ES12.4)') &
       '  Singlet singles/pure-boson coupling norms (forward, reverse, Eh) = ', &
       sqrt(2d0)*forwardNorm,sqrt(2d0)*reverseNorm
+  end subroutine assemble_singles
 
-  end subroutine assemble_COT_singles
+  subroutine conversion_basis(basis,gaps)
+    double precision,allocatable,intent(out) :: basis(:,:),gaps(:)
+    double precision,allocatable :: cis(:,:),roots(:),work(:)
+    integer :: nTarget,nPairs,info
 
-  subroutine add_one_body_product(X,Y,scale,dressing)
+    allocate(cis(nS,nS))
+    if(singlet) then
+      cis=aph+singletShift
+    else
+      call phRLR_A(1,.false.,nOrb,nC,nO,nV,nR,nS,1d0,eHF,ERI,cis)
+    end if
+    if(allocated(keptPairs)) cis=cis(keptPairs,keptPairs)
+    nPairs=size(cis,1)
+    nTarget=min(conversionRoots,nPairs)
+    allocate(roots(nPairs),work(max(1,3*nPairs-1)),basis(nS,nTarget))
+    call dsyev('V','U',nPairs,cis,nPairs,roots,work,size(work),info)
+    if(info/=0.or..not.all(ieee_is_finite(roots))) error stop 'STEOM-eB conversion CIS diagonalization failed'
+    gaps=roots(:nTarget)
+    if(allocated(keptPairs)) then
+      basis=0d0
+      basis(keptPairs,:)=cis(:,:nTarget)
+    else
+      basis=cis(:,:nTarget)
+    end if
+  end subroutine conversion_basis
+
+  subroutine solve_conversion(mode,basis,gaps,right,left,x,y,minGap,maxAmplitude)
+    integer,intent(in) :: mode
+    double precision,intent(in) :: basis(:,:),gaps(:)
+    double precision,intent(inout) :: right(nS),left(nS),minGap,maxAmplitude
+    double precision,intent(out) :: x(nS),y(nS)
+    double precision :: r(size(gaps)),l(size(gaps)),gap,floor,projectionFloor
+    integer :: root
+
+    r=matmul(right,basis)
+    l=matmul(left,basis)
+    projectionFloor=100d0*epsilon(1d0)*max(1d0,norm2(right),norm2(left))
+    do root=1,size(gaps)
+      gap=om(mode)-gaps(root)
+      floor=sqrt(epsilon(1d0))*max(1d0,abs(om(mode)),abs(gaps(root)))
+      if(max(abs(r(root)),abs(l(root)))<=projectionFloor) then
+        r(root)=0d0
+        l(root)=0d0
+        cycle
+      end if
+      if(abs(gap)<=floor) then
+        write(*,'(A,I0,A,I0,A,ES12.4)') '  STEOM-eB conversion resonance, mode ',mode,', CIS root ',root,', gap (Eh) = ',gap
+        error stop 'STEOM-eB neutral conversion requires a separated boson and CIS root'
+      end if
+      minGap=min(minGap,abs(gap))
+      r(root)=-r(root)/gap
+      l(root)=l(root)/gap
+    end do
+    x=matmul(basis,r)
+    y=matmul(basis,l)
+    maxAmplitude=max(maxAmplitude,maxval(abs(x)),maxval(abs(y)))
+    ! The linear equations cancel these components of the original residual.
+    right=right-matmul(basis,matmul(right,basis))
+    left=left-matmul(basis,matmul(left,basis))
+  end subroutine solve_conversion
+
+  subroutine add_two_body_tensor(tensor)
+    double precision,intent(in) :: tensor(nAct,nAct,nAct,nAct)
+    integer :: ia,jb,i,j,a,b
+
+    do jb=1,nS
+      j=(jb-1)/nVir+1
+      b=mod(jb-1,nVir)+nOcc+1
+      do ia=1,nS
+        i=(ia-1)/nVir+1
+        a=mod(ia-1,nVir)+nOcc+1
+        aph(ia,jb)=aph(ia,jb)-tensor(a,j,b,i)
+        if(singlet) singletShift(ia,jb)=singletShift(ia,jb)+2d0*tensor(a,j,i,b)
+        if(.not.TDA) then
+          if(singlet) then
+            couplings(ia,jb,1,1)=couplings(ia,jb,1,1)+2d0*tensor(a,b,i,j)-tensor(a,b,j,i)
+            couplings(ia,jb,2,1)=couplings(ia,jb,2,1)+2d0*tensor(i,j,a,b)-tensor(i,j,b,a)
+          end if
+          if(triplet) then
+            couplings(ia,jb,1,2)=couplings(ia,jb,1,2)-tensor(a,b,j,i)
+            couplings(ia,jb,2,2)=couplings(ia,jb,2,2)-tensor(i,j,b,a)
+          end if
+        end if
+      end do
+    end do
+  end subroutine add_two_body_tensor
+
+  subroutine add_one_body_product(X,Y,scale,oneBody,twoBody)
     double precision,intent(in) :: X(nAct,nAct),Y(nAct,nAct),scale
-    double precision,intent(inout),optional :: dressing(nAct,nAct)
+    logical,intent(in) :: oneBody,twoBody
     integer :: jb,j,b,ia,i,a
 
     ! The two-body part is reference-normal-ordered. For a full product
     ! of one-body operators, also accumulate its one-body contraction.
-    if(present(dressing)) then
+    if(oneBody) then
       call dgemm('N','N',nAct,nAct,nVir,scale,X(1,nOcc+1),nAct,Y(nOcc+1,1),nAct,1d0,dressing,nAct)
       call dgemm('N','N',nAct,nAct,nOcc,-scale,Y,nAct,X,nAct,1d0,dressing,nAct)
     end if
+    if(.not.twoBody) return
     !$omp parallel do default(none) shared(nS,nOcc,nVir,aph,singlet,triplet,TDA,couplings,singletShift,X,Y,scale) &
     !$omp private(jb,j,b,ia,i,a)
     do jb=1,nS
