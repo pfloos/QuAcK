@@ -26,6 +26,7 @@ subroutine RGW_SRG_self_energy(flow,nBas,nOrb,nC,nO,nV,nR,nS,e,Om,rho,EcGM,SigC,
   integer                       :: m
   double precision              :: Dpim,Dqim,Dpam,Dqam,Diam
   double precision              :: s
+  double precision,external     :: RGW_SRG_factor
   
 ! Output variables
 
@@ -61,7 +62,7 @@ subroutine RGW_SRG_self_energy(flow,nBas,nOrb,nC,nO,nV,nR,nS,e,Om,rho,EcGM,SigC,
           Dqim = e(q) - e(i) + Om(m)
           SigC(p,q) = SigC(p,q)                  &
                     + 2d0*rho(p,i,m)*rho(q,i,m)* &
-                      (1d0-dexp(-s*Dpim*Dpim)*dexp(-s*Dqim*Dqim))*(Dpim + Dqim)/(Dpim*Dpim + Dqim*Dqim)
+                      (Dpim + Dqim)*RGW_SRG_factor(s,Dpim*Dpim + Dqim*Dqim)
 
         end do
       end do
@@ -86,7 +87,7 @@ subroutine RGW_SRG_self_energy(flow,nBas,nOrb,nC,nO,nV,nR,nS,e,Om,rho,EcGM,SigC,
            Dqam = e(q) - e(a) - Om(m)
            SigC(p,q) = SigC(p,q)                  & 
                      + 2d0*rho(p,a,m)*rho(q,a,m)* &
-                       (1d0-dexp(-s*Dpam*Dpam)*dexp(-s*Dqam*Dqam))*(Dpam + Dqam)/(Dpam*Dpam + Dqam*Dqam)
+                       (Dpam + Dqam)*RGW_SRG_factor(s,Dpam*Dpam + Dqam*Dqam)
   
         end do
       end do
@@ -113,7 +114,7 @@ subroutine RGW_SRG_self_energy(flow,nBas,nOrb,nC,nO,nV,nR,nS,e,Om,rho,EcGM,SigC,
       do i=nC+1,nO
 
         Dpim = e(p) - e(i) + Om(m)
-        Z(p) = Z(p) - 2d0*rho(p,i,m)**2*(1d0-dexp(-2d0*s*Dpim*Dpim))/Dpim**2
+        Z(p) = Z(p) - 4d0*rho(p,i,m)**2*RGW_SRG_factor(s,2d0*Dpim*Dpim)
 
       end do
     end do
@@ -133,7 +134,7 @@ subroutine RGW_SRG_self_energy(flow,nBas,nOrb,nC,nO,nV,nR,nS,e,Om,rho,EcGM,SigC,
       do a=nO+1,nOrb-nR
 
         Dpam = e(p) - e(a) - Om(m)
-        Z(p) = Z(p)  - 2d0*rho(p,a,m)**2*(1d0-dexp(-2d0*s*Dpam*Dpam))/Dpam**2
+        Z(p) = Z(p) - 4d0*rho(p,a,m)**2*RGW_SRG_factor(s,2d0*Dpam*Dpam)
 
       end do
     end do
@@ -159,7 +160,7 @@ subroutine RGW_SRG_self_energy(flow,nBas,nOrb,nC,nO,nV,nR,nS,e,Om,rho,EcGM,SigC,
       do i=nC+1,nO
 
         Diam = e(a) - e(i) + Om(m)
-        EcGM = EcGM - 4d0*rho(a,i,m)*rho(a,i,m)*(1d0-dexp(-2d0*s*Diam*Diam))/Diam 
+        EcGM = EcGM - 8d0*rho(a,i,m)**2*Diam*RGW_SRG_factor(s,2d0*Diam*Diam)
 
       end do
     end do
@@ -168,3 +169,19 @@ subroutine RGW_SRG_self_energy(flow,nBas,nOrb,nC,nO,nV,nR,nS,e,Om,rho,EcGM,SigC,
   !$OMP END PARALLEL
 
 end subroutine 
+
+pure double precision function RGW_SRG_factor(flow,gapSquared) result(factor)
+
+  implicit none
+  double precision,intent(in) :: flow,gapSquared
+  double precision :: x
+
+  ! (1-exp(-flow*gapSquared))/gapSquared, including its limit at zero.
+  x=flow*gapSquared
+  if(x < 1d-4) then
+    factor=flow*(1d0-x*(0.5d0-x*(1d0/6d0-x/24d0)))
+  else
+    factor=(1d0-exp(-x))/gapSquared
+  end if
+
+end function RGW_SRG_factor

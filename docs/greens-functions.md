@@ -115,14 +115,33 @@ generator and kernel settings from the six fields after `min_QP_weight`.
 The response, spin selection, Davidson settings, and minimum QP weight can
 be set independently for every model. The template shows the model `1`
 values in the last six fields.
-All models obtain the four amplitude blocks of \(s=R_QR_P^{-1}\) from the
-selected roots of a joint one-shot GW supermatrix. The standalone COT method
-flag is optional. The GW option `TDA_W` controls the screening. The Davidson
-flag and threshold on the COT line control the charged solve. A positive
-`min_QP_weight` retains a neutral pair if both parent orbitals meet the cutoff.
-The charged solve uses the entire active orbital space. The `nCore` and
-`nRyd` fields of `input/molecule` control frozen occupied and excluded
-virtual orbitals.
+All models obtain the four amplitude blocks of \(s=R_QR_P^{-1}\) with the
+charged method selected on a separate row.
+
+```text
+# STEOM-eB charged: method(1=joint_GW,2=static_SRG-qsGW) flow
+                    2                                  500.0
+```
+
+Method `1` (default) selects the joint one-shot GW supermatrix. The Davidson
+flag and threshold on the COT line control this charged solve. Method `2`
+evaluates the SRG-qsGW correlation self-energy on the RHF reference and
+diagonalizes the resulting Hermitian matrix in the active orbital space. The
+optional `flow` defaults to 500. For a static eigenpair \((\lambda_k,u_k)\),
+the auxiliary component \(\mu\) is \((B^Tu_k)_\mu\) times the diagonal SRG
+kernel \((1-e^{-2s\Delta_{k\mu}^2})/\Delta_{k\mu}\), with
+\(\Delta_{k\mu}=\lambda_k-D_\mu\) and a zero limit at a vanishing gap.
+Then \(s_{\mathrm{graph}}=R_QU^T\), where the columns of \(U\) are the
+static eigenvectors.
+The static self-energy replaces the common \(Bs\) one-body term. The neutral
+Wick and quadratic corrections follow the selected model.
+
+Both charged methods use the screening selected by `TDA_W` and the active
+space defined by `nCore` and `nRyd` in `input/molecule`. With method `2`, the
+code assigns the static roots to HF orbitals by overlap weighted by the
+physical-space weight \(1/(1+\lVert r_{Qk}\rVert^2)\) of the lifted root.
+A positive `min_QP_weight` retains neutral pairs whose two parent orbitals
+both meet the cutoff. The standalone COT method flag is optional.
 
 #### Custom generator and kernel
 

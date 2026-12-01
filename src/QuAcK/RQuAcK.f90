@@ -733,18 +733,20 @@ doGF = doG0F2 .or. doevGF2 .or. doqsGF2 .or. doG0F3 .or. doevGF3 .or. dopsdG0F3 
       logical :: chargedDavidson,TDA_COT,useSRG,transformWN
       double precision :: start_STEOMeB,end_STEOMeB,tolerance_STEOMeB,chargedTolerance,scThreshold,rootWidth,srgFlow
       integer :: model_STEOMeB,nRoots_STEOMeB,maxSCF_COT,maxDIIS_COT
-      integer :: generator,linear1b,order1b,order2b,conversionRoots
-      double precision :: minQPWeight
+      integer :: generator,linear1b,order1b,order2b,conversionRoots,chargedMethod
+      double precision :: minQPWeight,chargedFlow
 
       call read_STEOM_eB_options(working_dir,TDA_STEOMeB,singlet_STEOMeB,triplet_STEOMeB, &
                                  davidson_STEOMeB,nRoots_STEOMeB,tolerance_STEOMeB,model_STEOMeB,minQPWeight, &
-                                 generator,linear1b,order1b,order2b,transformWN,conversionRoots)
-      call read_COT_options(working_dir,TDA_W,chargedDavidson,TDA_COT,chargedTolerance, &
-                            maxSCF_COT,scThreshold,maxDIIS_COT,rootWidth,useSRG,srgFlow)
+                                 generator,linear1b,order1b,order2b,transformWN,conversionRoots,chargedMethod,chargedFlow)
+      chargedDavidson=.true.
+      chargedTolerance=1d-10
+      if(chargedMethod==1) call read_COT_options(working_dir,TDA_W,chargedDavidson,TDA_COT,chargedTolerance, &
+                                               maxSCF_COT,scThreshold,maxDIIS_COT,rootWidth,useSRG,srgFlow)
       call wall_time(start_STEOMeB)
       call R_STEOM_eB(TDA_W,TDA_STEOMeB,singlet_STEOMeB,triplet_STEOMeB,davidson_STEOMeB, &
                       nRoots_STEOMeB,tolerance_STEOMeB,nOrb,nC,nO,nV,nR,nS,eHF,ERI_MO, &
-                      model_STEOMeB,chargedDavidson,chargedTolerance,minQPWeight, &
+                      model_STEOMeB,chargedMethod,chargedDavidson,chargedTolerance,chargedFlow,minQPWeight, &
                       generator,linear1b,order1b,order2b,transformWN,conversionRoots)
       call wall_time(end_STEOMeB)
       write(*,'(A65,1X,F9.3,A8)') 'Total wall time for STEOM-eB = ',end_STEOMeB-start_STEOMeB,' seconds'

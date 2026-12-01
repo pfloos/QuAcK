@@ -1,8 +1,8 @@
 subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,nC,nO,nV,nR,nS,eHF,ERI, &
-                      model,chargedDavidson,chargedTolerance,minQPWeight, &
+                      model,chargedMethod,chargedDavidson,chargedTolerance,chargedFlow,minQPWeight, &
                       generator,linear1b,order1b,order2b,transformWN,conversionRoots)
 
-! Restricted neutral response built from the joint one-shot GW wave operator.
+! Restricted neutral response built from a joint GW or static SRG-qsGW wave operator.
 
   use, intrinsic :: iso_fortran_env, only: int64
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
@@ -10,19 +10,21 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
   include 'parameters.h'
 
   logical,intent(in) :: TDA_W,TDA,singlet,triplet,Davidson,chargedDavidson,transformWN
-  integer,intent(in) :: model,nRoots,nOrb,nC,nO,nV,nR,nS,generator,linear1b,order1b,order2b,conversionRoots
-  double precision,intent(in) :: tolerance,chargedTolerance,minQPWeight,eHF(nOrb),ERI(nOrb,nOrb,nOrb,nOrb)
+  integer,intent(in) :: model,chargedMethod,nRoots,nOrb,nC,nO,nV,nR,nS,generator,linear1b,order1b,order2b,conversionRoots
+  double precision,intent(in) :: tolerance,chargedTolerance,chargedFlow,minQPWeight,eHF(nOrb),ERI(nOrb,nOrb,nOrb,nOrb)
 
   integer :: nAct,nOcc,nVir,i,j,a,b,ia,jb,fullSize,spin
   integer,allocatable :: keptPairs(:)
   double precision :: ec
   double precision,allocatable :: aph(:,:),bph(:,:),singletShift(:,:),om(:),xpY(:,:),xmY(:,:),rho(:,:,:)
   double precision,allocatable :: energies(:),graph(:,:),couplings(:,:,:,:),dressing(:,:)
+  double precision,allocatable :: chargedCorrection(:,:)
 
   logical :: convert,transformKernel
   convert=generator>=3
   transformKernel=transformWN .and. max(order1b,order2b)==2
   write(*,'(/,A,I0)') 'STEOM-eB model = ',model
+  write(*,'(A,I0)') '  STEOM-eB charged method = ',chargedMethod
   write(*,'(A,I0,A,I0,A,2(I0,1X),A,L1)') '  Generator: ',generator, &
     '  Linear 1-body: ',linear1b,'  1-/2-body orders: ',order1b,order2b,' Transform W_N: ',transformWN
   write(*,'(A,L1,A,L1)') '  TDA response: ',TDA,'   TDA screening: ',TDA_W
@@ -47,7 +49,7 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
   allocate(rho(nOrb,nOrb,nS))
   call RGW_excitation_density(nOrb,nC,nO,nR,nS,ERI,xpY,rho)
   deallocate(xpY,xmY)
-  call joint_GW_amplitudes(graph)
+  call charged_amplitudes(graph)
   if(allocated(keptPairs)) then
     if(size(keptPairs)==0) return
   end if
@@ -69,6 +71,7 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
 
   allocate(dressing(nAct,nAct))
   dressing=0d0
+  if(allocated(chargedCorrection)) dressing=chargedCorrection
   call assemble_singles()
   do jb=1,nS
     j=(jb-1)/nVir+1
@@ -95,7 +98,7 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
 
 contains
 
-  subroutine joint_GW_amplitudes(graph)
+  subroutine charged_amplitudes(graph)
     double precision,allocatable,intent(out) :: graph(:,:)
     double precision,allocatable :: fock(:,:),B(:,:),D(:),poles(:),weights(:)
     double precision :: condition,residual,crossFromHoles,crossFromParticles
@@ -103,8 +106,9 @@ contains
     integer(int64) :: nH
 
     nH=int(nAct,int64)*(int(nS,int64)+1)
-    if(nH > huge(nAux)) error stop 'STEOM-eB joint GW supermatrix exceeds the integer range'
-    if(.not.chargedDavidson .and. nH > 4000) error stop 'Enable COT Davidson for joint GW dimensions above 4000'
+    if(nH > huge(nAux)) error stop 'STEOM-eB GW auxiliary space exceeds the integer range'
+    if(chargedMethod==1.and..not.chargedDavidson.and.nH>4000) &
+      error stop 'Enable COT Davidson for joint GW dimensions above 4000'
     nAux=int(nH)-nAct
     allocate(fock(nAct,nAct),B(nAct,nAux),D(nAux),graph(nAux,nAct),poles(nAct),weights(nAct))
     fock=0d0
@@ -112,13 +116,19 @@ contains
       fock(q,q)=energies(q)
     end do
     call RGW_COT_auxiliaries(nOrb,nAct,nC,nOcc,nS,eHF,om,rho,B,D)
-    call RGW_COT_wave_operator(chargedDavidson,chargedTolerance,nAct,nAux,fock,B,D,energies,0d0, &
-                              poles,graph,weights,condition,residual,info)
-    if(info /= 0) then
-      write(*,'(A,I0)') 'STEOM-eB joint GW wave operator failed with info = ',info
-      error stop 'Cannot construct joint GW amplitudes for STEOM-eB'
+    if(chargedMethod==2) then
+      call static_qsGW_amplitudes(nAux,fock,B,D,graph,poles,weights)
+      write(*,'(A)') '  Static SRG-qsGW roots: orbital       energy (Eh)        QP weight'
+    else
+      call RGW_COT_wave_operator(chargedDavidson,chargedTolerance,nAct,nAux,fock,B,D,energies,0d0, &
+                                poles,graph,weights,condition,residual,info)
+      if(info /= 0) then
+        write(*,'(A,I0)') 'STEOM-eB joint GW wave operator failed with info = ',info
+        error stop 'Cannot construct joint GW amplitudes for STEOM-eB'
+      end if
+      write(*,'(A,ES12.4)') '  Joint GW Bloch residual (Eh) = ',residual
+      write(*,'(A)') '  Joint GW roots:        orbital       energy (Eh)        QP weight'
     end if
-    write(*,'(A)') '  Joint GW roots:        orbital       energy (Eh)        QP weight'
     do q=1,nAct
       write(*,'(22X,I9,2F17.8)') nC+q,poles(q),weights(q)
     end do
@@ -144,9 +154,51 @@ contains
     last=nOcc*nS
     crossFromHoles=norm2(graph(first:nAux,1:nOcc))
     crossFromParticles=norm2(graph(1:last,nOcc+1:nAct))
-    write(*,'(A,ES12.4)') '  Joint GW Bloch residual (Eh) = ',residual
-    write(*,'(A,2ES12.4)') '  Joint GW cross-block norms (hole, particle) = ',crossFromHoles,crossFromParticles
-  end subroutine joint_GW_amplitudes
+    write(*,'(A,2ES12.4)') '  GW cross-block norms (hole, particle) = ',crossFromHoles,crossFromParticles
+  end subroutine charged_amplitudes
+
+  subroutine static_qsGW_amplitudes(nAux,fock,B,D,graph,poles,weights)
+    integer,intent(in) :: nAux
+    double precision,intent(in) :: fock(nAct,nAct),B(nAct,nAux),D(nAux)
+    double precision,intent(out) :: graph(nAux,nAct),poles(nAct),weights(nAct)
+    double precision,allocatable :: projected(:,:),vectors(:,:),sigma(:,:),lift(:,:)
+    double precision :: fullSigma(nOrb,nOrb),zGW(nOrb),ecGM,delta
+    double precision,external :: RGW_SRG_factor
+    double precision :: roots(nAct),norms(nAct),work(max(1,3*nAct-1))
+    integer :: q,mu,info,picked(nAct)
+
+    call RGW_SRG_self_energy(chargedFlow,nOrb,nOrb,nC,nO,nV,nR,nS,eHF,om,rho,ecGM,fullSigma,zGW)
+    sigma=fullSigma(nC+1:nOrb-nR,nC+1:nOrb-nR)
+    sigma=0.5d0*(sigma+transpose(sigma))
+    if(.not.all(ieee_is_finite(sigma))) error stop 'Nonfinite static qsGW self-energy in STEOM-eB'
+    vectors=fock+sigma
+    call dsyev('V','U',nAct,vectors,nAct,roots,work,size(work),info)
+    if(info/=0.or..not.all(ieee_is_finite(roots))) error stop 'Static qsGW diagonalization failed in STEOM-eB'
+
+    ! Lift each static quasiparticle using the diagonal SRG kernel at its own pole.
+    lift=matmul(transpose(B),vectors)
+    do q=1,nAct
+      do mu=1,nAux
+        delta=roots(q)-D(mu)
+        lift(mu,q)=lift(mu,q)*2d0*delta*RGW_SRG_factor(chargedFlow,2d0*delta**2)
+      end do
+      norms(q)=1d0/hypot(1d0,norm2(lift(:,q)))**2
+    end do
+    projected=transpose(vectors)**2
+    do q=1,nAct
+      projected(:,q)=projected(:,q)*norms
+    end do
+    call RGW_assign_charged_roots(nAct,nAct,projected,picked)
+    poles=roots(picked)
+    weights=norms(picked)
+    call dgemm('N','T',nAux,nAct,nAct,1d0,lift,nAux,vectors,nAct,0d0,graph,nAux)
+    if(.not.all(ieee_is_finite(graph))) error stop 'Nonfinite static qsGW wave operator in STEOM-eB'
+
+    ! Replace the common B*S term by the static self-energy while keeping
+    ! the neutral Wick and quadratic corrections of the selected model.
+    chargedCorrection=sigma-matmul(B,graph)
+    write(*,'(A,I0,A,ES12.4)') '  Static SRG-qsGW physical dimension: ',nAct,', SRG flow: ',chargedFlow
+  end subroutine static_qsGW_amplitudes
 
   subroutine assemble_singles()
     double precision,allocatable :: Vmode(:,:),amplitudes(:,:),creation(:,:),annihilation(:,:),commutator(:,:)

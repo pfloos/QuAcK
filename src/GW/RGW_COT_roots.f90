@@ -195,7 +195,7 @@ contains
     double precision,intent(inout) :: weights(:,:)
     double precision,intent(in) :: poles(:)
     integer,intent(out) :: picked(nAct)
-    integer :: j,location(2)
+    integer :: j
 
     if(rootWidth > 0d0) then
       do j=1,nAct
@@ -203,18 +203,29 @@ contains
       end do
     end if
 
-    ! Match the original dense selector's greedy one-to-one assignment,
-    ! including the order of orbital and root indices used to break ties.
-    do j=1,nAct
-      location=maxloc(weights)
-      picked(location(2))=location(1)
-      weights(location(1),:)=-1d0
-      weights(:,location(2))=-1d0
-    end do
+    call RGW_assign_charged_roots(size(weights,1),nAct,weights,picked)
 
   end subroutine assign_roots
 
 end subroutine RGW_COT_roots
+
+subroutine RGW_assign_charged_roots(nRoots,nOrb,weights,picked)
+
+  implicit none
+  integer,intent(in) :: nRoots,nOrb
+  double precision,intent(inout) :: weights(nRoots,nOrb)
+  integer,intent(out) :: picked(nOrb)
+  integer :: j,location(2)
+
+  ! Greedy one-to-one assignment, with roots in the first array dimension.
+  do j=1,nOrb
+    location=maxloc(weights)
+    picked(location(2))=location(1)
+    weights(location(1),:)=-1d0
+    weights(:,location(2))=-1d0
+  end do
+
+end subroutine RGW_assign_charged_roots
 
 subroutine RGW_COT_auxiliaries(nOrb,nAct,nC,nOcc,nS,eRef,Om,rho,B,D)
 

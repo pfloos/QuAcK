@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 
 import numpy as np
-from pyscf import gto
+from pyscf import ao2mo, gto, scf
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -46,6 +46,42 @@ def run_case(directory, atoms, charge, references):
             np.testing.assert_allclose(np.array(roots, dtype=float), reference, atol=1.e-5, rtol=0)
 
 
+def check_static_qsgw(directory, atoms, charge):
+    mol = gto.M(atom=atoms, basis="sto-3g", charge=charge, verbose=0)
+    hf = scf.RHF(mol).run(conv_tol=1.e-13)
+    eps = hf.mo_energy
+    eri = ao2mo.restore(1, ao2mo.kernel(mol, hf.mo_coeff), 2)
+    gap = eps[1] - eps[0]
+    omega = np.sqrt(gap * (gap + 4 * eri[0, 1, 0, 1]))
+    coupling = np.sqrt(2 * gap / omega) * eri[:, :, 0, 1]
+    poles = eps + [-omega, omega]
+    env = dict(os.environ, QUACK_ROOT=str(ROOT), OMP_NUM_THREADS="1")
+    for flow, charged_row, tda, model in ((500.0, "2", "T", 1), (25.0, "2 25.0", "F", 2), (0.0, "2 0.0", "T", 2)):
+        delta = eps[None, :] - poles[:, None]
+        gap_squared = delta[:, :, None]**2 + delta[:, None, :]**2
+        kernel = np.divide(-np.expm1(-flow * gap_squared), gap_squared,
+                           out=np.full_like(gap_squared, flow), where=gap_squared != 0)
+        sigma = np.einsum("mp,mq,mpq->pq", coupling.T, coupling.T, kernel * (delta[:, :, None] + delta[:, None, :]))
+        expected, rotation = np.linalg.eigh(np.diag(eps) + sigma)
+        delta = expected[None, :] - poles[:, None]
+        diagonal_kernel = np.divide(-np.expm1(-2 * flow * delta**2), delta,
+                                    out=np.zeros_like(delta), where=delta != 0)
+        lifted = (coupling.T @ rotation) * diagonal_kernel
+        weights = 1 / (1 + (lifted**2).sum(axis=0))
+        order = np.argmax(rotation**2, axis=1)
+        assert len(set(order)) == 2
+        options = (ROOT / "input/options.default").read_text()
+        options = input_row(options, "# STEOM-eB charged:", charged_row)
+        options = input_row(options, "# STEOM-eB:", f"{tda} T T T 1 1.e-8 {model}")
+        (directory / "input/options").write_text(options)
+        output = subprocess.check_output([ROOT / "bin/QuAcK", directory], env=env, text=True)
+        assert "STEOM-eB charged method = 2" in output and "GW-COT Davidson supermatrix" not in output
+        assert output.count("roots, iterations =") >= 2 and "switching to dense" not in output
+        table = output.split("Static SRG-qsGW roots:", 1)[1].splitlines()[1:3]
+        roots = np.array([line.split()[1:] for line in table], dtype=float)
+        np.testing.assert_allclose(roots, np.column_stack((expected[order], weights[order])), atol=2.e-6, rtol=0)
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         run_case(Path(tmp)/"h2", "H 0 0 0\nH 0 0 .74", 0,
@@ -64,3 +100,5 @@ if __name__ == "__main__":
                   ("3 0.0 4 2 2 2 T 1", "F"): [20.50572239, 24.36922307],
                   ("3 0.0 1 2 2 1 T", "F"): [20.22239494, 26.85413584],
                   ("3 0.0 1 2 1 2 T", "F"): [20.85924996, 28.10872832]})
+        check_static_qsgw(Path(tmp)/"h2", "H 0 0 0; H 0 0 .74", 0)
+        check_static_qsgw(Path(tmp)/"heh", "He 0 0 0; H 0 0 .8", 1)

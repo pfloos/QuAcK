@@ -1,5 +1,5 @@
 subroutine read_STEOM_eB_options(working_dir,TDA,singlet,triplet,Davidson,nRoots,tolerance,model,minQPWeight, &
-                                  generator,linear1b,order1b,order2b,transformWN,conversionRoots)
+                                  generator,linear1b,order1b,order2b,transformWN,conversionRoots,chargedMethod,chargedFlow)
 
   use, intrinsic :: iso_fortran_env, only: iostat_end
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
@@ -7,8 +7,8 @@ subroutine read_STEOM_eB_options(working_dir,TDA,singlet,triplet,Davidson,nRoots
 
   character(*),intent(in) :: working_dir
   logical,intent(out) :: TDA,singlet,triplet,Davidson,transformWN
-  integer,intent(out) :: model,nRoots,generator,linear1b,order1b,order2b,conversionRoots
-  double precision,intent(out) :: tolerance,minQPWeight
+  integer,intent(out) :: model,nRoots,generator,linear1b,order1b,order2b,conversionRoots,chargedMethod
+  double precision,intent(out) :: tolerance,minQPWeight,chargedFlow
   character(512) :: line
   character(1) :: flags(4),extra,wnFlag
   integer :: unit,status,comment
@@ -21,6 +21,8 @@ subroutine read_STEOM_eB_options(working_dir,TDA,singlet,triplet,Davidson,nRoots
   tolerance=1d-8
   minQPWeight=0d0
   model=1
+  chargedMethod=1
+  chargedFlow=500d0
   generator=0
   linear1b=0
   order1b=0
@@ -34,51 +36,22 @@ subroutine read_STEOM_eB_options(working_dir,TDA,singlet,triplet,Davidson,nRoots
     read(unit,'(A)',iostat=status) line
     if(status == iostat_end) exit
     if(status /= 0) error stop 'Error reading STEOM-eB options'
+    if(index(adjustl(line),'# STEOM-eB charged:') == 1) then
+      read(unit,'(A)',iostat=status) line
+      if(status /= 0) error stop 'Missing STEOM-eB charged method'
+      read(line,*,iostat=status) chargedMethod
+      if(status /= 0 .or. chargedMethod < 1 .or. chargedMethod > 2) &
+        error stop 'Expected STEOM-eB charged method 1 (joint GW) or 2 (static SRG-qsGW)'
+      read(line,*,iostat=status) chargedMethod,chargedFlow
+      if(status /= 0 .and. status /= iostat_end) error stop 'Invalid STEOM-eB SRG flow'
+      if(.not.ieee_is_finite(chargedFlow) .or. chargedFlow < 0d0) error stop 'Invalid STEOM-eB SRG flow'
+      cycle
+    end if
     if(index(adjustl(line),'# STEOM-eB:') /= 1) cycle
 
     read(unit,'(A)',iostat=status) line
     if(status /= 0) error stop 'Missing STEOM-eB option values'
-    comment=index(line,'!')
-    if(comment>0) line=line(:comment-1)
-    flags=' '
-    read(line,*,iostat=status) flags(1:3)
-    if(status /= 0 .or. any(flags(1:3) /= 'T' .and. flags(1:3) /= 'F')) &
-      error stop 'Expected T or F for STEOM-eB TDA, singlet and triplet'
-
-    TDA=flags(1) == 'T'
-    singlet=flags(2) == 'T'
-    triplet=flags(3) == 'T'
-
-    read(line,*,iostat=status) flags
-    if(status == iostat_end) exit
-    if(status /= 0 .or. (flags(4) /= 'T' .and. flags(4) /= 'F')) &
-      error stop 'Expected T or F for STEOM-eB Davidson'
-    Davidson=flags(4) == 'T'
-    read(line,*,iostat=status) flags,nRoots,tolerance
-    if(status /= 0) error stop 'Expected STEOM-eB Davidson root count and threshold'
-    read(line,*,iostat=status) flags,nRoots,tolerance,model
-    if(status /= 0 .and. status /= iostat_end) error stop 'Expected STEOM-eB model 1, 2, or 3 (custom)'
-    if(status == iostat_end .and. model/=3) exit
-    read(line,*,iostat=status) flags,nRoots,tolerance,model,minQPWeight
-    if(status /= 0 .and. status /= iostat_end) error stop 'Invalid STEOM-eB minimum QP weight'
-    ! Only model 3 reads the generator and kernel fields.
-    if(model/=3) exit
-
-    wnFlag=' '
-    read(line,*,iostat=status) flags,nRoots,tolerance,model,minQPWeight,generator,linear1b,order1b,order2b,wnFlag
-    if(status/=0) error stop 'STEOM-eB custom fields require generator, linear_1b, order_1b, order_2b, and transform_WN'
-    if(wnFlag/='T' .and. wnFlag/='F') error stop 'Expected T or F for STEOM-eB transform_WN'
-    transformWN=wnFlag=='T'
-    read(line,*,iostat=status) flags,nRoots,tolerance,model,minQPWeight,generator,linear1b,order1b,order2b,wnFlag, &
-                              conversionRoots
-    if(status/=0 .and. status/=iostat_end) error stop 'Invalid STEOM-eB conversion_roots'
-    if(status==0) then
-      extra=' '
-      read(line,*,iostat=status) flags,nRoots,tolerance,model,minQPWeight,generator,linear1b,order1b,order2b,wnFlag, &
-                                conversionRoots,extra
-      if(extra/=' ') error stop 'Too many STEOM-eB options. Use input/options.default for the current layout'
-    end if
-    exit
+    call read_neutral_row()
   end do
   close(unit)
 
@@ -108,5 +81,50 @@ subroutine read_STEOM_eB_options(working_dir,TDA,singlet,triplet,Davidson,nRoots
   if(nRoots <= 0 .or. .not.ieee_is_finite(tolerance) .or. tolerance <= 0d0) &
     error stop 'STEOM-eB Davidson requires a positive root count and finite positive threshold'
   if(.not.(singlet.or.triplet)) error stop 'STEOM-eB requires at least one spin manifold'
+
+contains
+
+  subroutine read_neutral_row()
+    comment=index(line,'!')
+    if(comment>0) line=line(:comment-1)
+    flags=' '
+    read(line,*,iostat=status) flags(1:3)
+    if(status /= 0 .or. any(flags(1:3) /= 'T' .and. flags(1:3) /= 'F')) &
+      error stop 'Expected T or F for STEOM-eB TDA, singlet and triplet'
+
+    TDA=flags(1) == 'T'
+    singlet=flags(2) == 'T'
+    triplet=flags(3) == 'T'
+
+    read(line,*,iostat=status) flags
+    if(status == iostat_end) return
+    if(status /= 0 .or. (flags(4) /= 'T' .and. flags(4) /= 'F')) &
+      error stop 'Expected T or F for STEOM-eB Davidson'
+    Davidson=flags(4) == 'T'
+    read(line,*,iostat=status) flags,nRoots,tolerance
+    if(status /= 0) error stop 'Expected STEOM-eB Davidson root count and threshold'
+    read(line,*,iostat=status) flags,nRoots,tolerance,model
+    if(status /= 0 .and. status /= iostat_end) error stop 'Expected STEOM-eB model 1, 2, or 3 (custom)'
+    if(status == iostat_end .and. model/=3) return
+    read(line,*,iostat=status) flags,nRoots,tolerance,model,minQPWeight
+    if(status /= 0 .and. status /= iostat_end) error stop 'Invalid STEOM-eB minimum QP weight'
+    ! Only model 3 reads the generator and kernel fields.
+    if(model/=3) return
+
+    wnFlag=' '
+    read(line,*,iostat=status) flags,nRoots,tolerance,model,minQPWeight,generator,linear1b,order1b,order2b,wnFlag
+    if(status/=0) error stop 'STEOM-eB custom fields require generator, linear_1b, order_1b, order_2b, and transform_WN'
+    if(wnFlag/='T' .and. wnFlag/='F') error stop 'Expected T or F for STEOM-eB transform_WN'
+    transformWN=wnFlag=='T'
+    read(line,*,iostat=status) flags,nRoots,tolerance,model,minQPWeight,generator,linear1b,order1b,order2b,wnFlag, &
+                              conversionRoots
+    if(status/=0 .and. status/=iostat_end) error stop 'Invalid STEOM-eB conversion_roots'
+    if(status==0) then
+      extra=' '
+      read(line,*,iostat=status) flags,nRoots,tolerance,model,minQPWeight,generator,linear1b,order1b,order2b,wnFlag, &
+                                conversionRoots,extra
+      if(extra/=' ') error stop 'Too many STEOM-eB options. Use input/options.default for the current layout'
+    end if
+  end subroutine read_neutral_row
 
 end subroutine read_STEOM_eB_options
