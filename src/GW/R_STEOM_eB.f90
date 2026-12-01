@@ -9,8 +9,7 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
   include 'parameters.h'
 
   logical,intent(in) :: TDA_W,TDA,singlet,triplet,Davidson,chargedDavidson
-  character(*),intent(in) :: model
-  integer,intent(in) :: nRoots,nOrb,nC,nO,nV,nR,nS
+  integer,intent(in) :: model,nRoots,nOrb,nC,nO,nV,nR,nS
   double precision,intent(in) :: tolerance,chargedTolerance,minQPWeight,eHF(nOrb),ERI(nOrb,nOrb,nOrb,nOrb)
 
   integer :: nAct,nOcc,nVir,i,j,a,b,ia,jb,fullSize,spin
@@ -19,7 +18,10 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
   double precision,allocatable :: aph(:,:),bph(:,:),singletShift(:,:),om(:),xpY(:,:),xmY(:,:),rho(:,:,:)
   double precision,allocatable :: energies(:),graph(:,:),couplings(:,:,:,:),dressing(:,:)
 
-  write(*,'(/,2A)') 'STEOM-eB model = ',trim(model)
+  logical :: jojo
+
+  jojo=model==2
+  write(*,'(/,2A)') 'STEOM-eB model = ',trim(merge('jojo ','osCOT',jojo))
   write(*,'(A,L1,A,L1)') '  TDA response: ',TDA,'   TDA screening: ',TDA_W
   if(nS == 0) then
     write(*,'(A)') '  No active electron-hole pairs.'
@@ -29,7 +31,7 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
   nAct=nOrb-nC-nR
   nOcc=nO-nC
   nVir=nAct-nOcc
-  if(model=='jojo') then
+  if(jojo) then
     write(*,'(A,I0,A,I0,A,I0,A,I0)') '  jojo active orbitals ',nC+1,'-',nOrb-nR,', occupied = ',nOcc, &
                                      ', virtual = ',nAct-nOcc
   end if
@@ -67,7 +69,7 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
 
   allocate(dressing(nAct,nAct))
   dressing=0d0
-  if(model=='jojo') then
+  if(jojo) then
     call assemble_jojo_singles(dressing)
   else
     call assemble_COT_singles(dressing)

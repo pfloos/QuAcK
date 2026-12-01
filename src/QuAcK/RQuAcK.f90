@@ -732,10 +732,9 @@ doGF = doG0F2 .or. doevGF2 .or. doqsGF2 .or. doG0F3 .or. doevGF3 .or. dopsdG0F3 
       logical :: TDA_STEOMeB,singlet_STEOMeB,triplet_STEOMeB,davidson_STEOMeB
       logical :: chargedDavidson,TDA_COT,useSRG
       double precision :: start_STEOMeB,end_STEOMeB,tolerance_STEOMeB,chargedTolerance,scThreshold,rootWidth,srgFlow
-      integer :: nRoots_STEOMeB,maxSCF_COT,maxDIIS_COT
+      integer :: model_STEOMeB,nRoots_STEOMeB,maxSCF_COT,maxDIIS_COT
       integer :: jojoNOcc,jojoNVir,steomCore,steomRemoved,steomPairs
       double precision :: minQPWeight
-      character(16) :: model_STEOMeB
 
       call read_STEOM_eB_options(working_dir,TDA_STEOMeB,singlet_STEOMeB,triplet_STEOMeB, &
                                  davidson_STEOMeB,nRoots_STEOMeB,tolerance_STEOMeB,model_STEOMeB,minQPWeight, &

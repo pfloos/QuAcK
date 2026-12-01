@@ -28,7 +28,7 @@ routes are `G0F3`, `evGF3`, and `psdG0F3`. See the catalogue for driver coverage
 | `scGW` | Fully self-consistent GW on the imaginary axis | R and a dedicated Bogoliubov branch |
 | `osCOT` | One-shot correlated orbital theory based on the GW supermatrix | R |
 | `scCOT` | Quasiparticle self-consistent correlated orbital theory | R |
-| `STEOM-eB` | Second-order osCOT neutral excitation energies from the electron–boson singles block | R |
+| `STEOM-eB` | Neutral excitation energies with the osCOT and jojo electron–boson models | R |
 
 Enable `RHF` and put the COT methods row above the test row in `input/methods`.
 
@@ -106,11 +106,11 @@ Enable `RHF` and set the STEOM-eB flag in `input/methods` alongside the COT row.
 Select the model, spin manifolds, and solver in `input/options`.
 
 ```text
-# STEOM-eB: TDA singlet triplet Davidson n_roots threshold model min_QP_weight boson_cap jojo_nocc jojo_nvir
-            F   T       T       F         5       1.0e-8   osCOT  0.0           0         0         0
+# STEOM-eB: TDA singlet triplet Davidson n_roots threshold model min_QP_weight jojo_nocc jojo_nvir
+            F   T       T       F         5       1.0e-8   1     0.0           0         0
 ```
 
-The two models are `osCOT` (default) and `jojo`. Both start with RHF and
+Model `1` selects `osCOT` (default) and model `2` selects `jojo`. Both start with RHF and
 obtain the four amplitude blocks of \(R_QR_P^{-1}\) from the selected roots
 of a joint one-shot GW supermatrix. The standalone COT method flag is optional.
 The GW option `TDA_W` controls the screening. The Davidson flag and threshold
@@ -137,12 +137,11 @@ uses the entire active space.
   By default `jojo` uses all available orbitals. The optional `jojo_nocc`
   and `jojo_nvir` fields restrict the screening, GW amplitudes, and neutral
   response to orbitals nearest the HOMO and LUMO. Use zero for all available
-  orbitals on either side. The `boson_cap` field is reserved for compatibility
-  with existing input files. For example, this row uses two occupied
-  orbitals and one virtual orbital.
+  orbitals on either side. This row uses two occupied orbitals and one
+  virtual orbital.
 
   ```text
-  F T T T 5 1.0e-8 jojo 0.0 0 2 1
+  F T T T 5 1.0e-8 2 0.0 2 1
   ```
 
 #### Neutral TDA and full response
