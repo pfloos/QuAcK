@@ -133,7 +133,7 @@ kernel \((1-e^{-2s\Delta_{k\mu}^2})/\Delta_{k\mu}\), with
 \(\Delta_{k\mu}=\lambda_k-D_\mu\) and a zero limit at a vanishing gap.
 Then \(s_{\mathrm{graph}}=R_QU^T\), where the columns of \(U\) are the
 static eigenvectors.
-The static self-energy replaces the common \(Bs\) one-body term. The neutral
+For models 1–3, the static self-energy replaces the common \(Bs\) one-body term. The neutral
 Wick and quadratic corrections follow the selected model.
 
 Both charged methods use the screening selected by `TDA_W` and the active
@@ -142,6 +142,51 @@ code assigns the static roots to HF orbitals by overlap weighted by the
 physical-space weight \(1/(1+\lVert r_{Qk}\rVert^2)\) of the lifted root.
 A positive `min_QP_weight` retains neutral pairs whose two parent orbitals
 both meet the cutoff. The standalone COT method flag is optional.
+
+#### Model 4 with a creation-only generator
+
+For the full singlet and triplet response using the joint GW solver, use
+
+~~~text
+# STEOM-eB charged: method(1=joint_GW,2=static_SRG-qsGW) flow
+                    1 500.0
+# STEOM-eB amplitudes: max_iter threshold DIIS feedback
+                       100 1.0e-10 8 T
+# STEOM-eB: TDA singlet triplet Davidson n_roots threshold model min_QP_weight
+            F   T       T       T        10      1.0e-8    4     0.0
+~~~
+
+Change the first flag on the last row to T for electronic TDA. The GW
+TDA_W setting independently controls screening. For the static SRG-qsGW
+form, use 2 500.0 on the charged row. This evaluates the static potential
+once on the RHF reference and bypasses the GW supermatrix.
+
+The creation coefficients are \(S^\nu_{ij}=-s_{j\nu,i}\),
+\(S^\nu_{ab}=s_{a\nu,b}\), \(S^\nu_{ai}=\tau^\nu_{ai}\), and
+\(S^\nu_{ia}=0\). For joint GW, the root assignment uses the total
+projection onto each degenerate HF subspace (tolerance \(10^{-8}\) Eh).
+Both charged methods supply the scattering blocks and use the same
+nonlinear neutral amplitude equation.
+
+The optional amplitudes row gives the maximum Jacobi updates, Frobenius
+residual threshold in hartree, DIIS history (0 or 1 switches DIIS off),
+and a flag to include charged-sector feedback. The example gives the
+defaults. With feedback enabled the projected residual includes
+\(-\mathbf S^\nu_{vv}\mathbf g+\mathbf g\mathbf S^\nu_{oo}\), where
+\(\mathbf g=\sum_\mu(\mathbf M^\mu_{vv}\boldsymbol\tau^\mu-
+\boldsymbol\tau^\mu\mathbf M^\mu_{oo})\). The printed vacuum shift
+cancels from excitation energies.
+
+Joint GW uses the one-body correction
+\(\sum_\nu(\mathbf M^\nu\mathbf P_v\mathbf S^\nu-
+\mathbf S^\nu\mathbf P_o\mathbf M^\nu)\). The static option replaces
+this correction with the symmetrized SRG-qsGW self-energy. Both paths
+include bare Hartree–exchange and the induced two-body coefficients
+\(M^\nu_{pq}S^\nu_{rs}+S^\nu_{pq}M^\nu_{rs}\), summed over modes.
+In TDA, Davidson applies this induced kernel to trial vectors directly.
+Full response uses the projected blocks defined below. The induced
+term enters the doubles-from-reference block B, while C retains the
+bare interaction because the occupied–virtual creation block vanishes.
 
 #### Custom generator and kernel
 

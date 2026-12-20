@@ -145,7 +145,7 @@ subroutine osCOT(TDA_COT,useDavidson,davidsonThreshold,nOrb,nC,nO,nV,nR,nS, &
   physical=fock(nC+1:nOrb-nR,nC+1:nOrb-nR)
   if(useSRG) call RGW_COT_SRG(nAct,nAux,srgFlow,eRef(nC+1:nOrb-nR),B,D)
   call RGW_COT_wave_operator(useDavidson,davidsonThreshold,nAct,nAux,physical,B,D, &
-                            eRef(nC+1:nOrb-nR),rootWidth,eCOT(nC+1:nOrb-nR),S,poleWeights,condition,resid,info)
+                            eRef(nC+1:nOrb-nR),rootWidth,.false.,eCOT(nC+1:nOrb-nR),S,poleWeights,condition,resid,info)
   if(info /= 0) return
 
   allocate(hBlock(nAct,nAct),bs(nAct,nAct),N(nAct,nAct),eN(nAct))

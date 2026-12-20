@@ -17,7 +17,7 @@ subroutine STEOM_eB_spectrum(spin,TDA,Davidson,n,requested,tol,A,bc)
   allocate(wr(dim),wi(dim))
   if(Davidson) then
     count=min(n,requested)
-    call STEOM_eB_davidson(TDA,n,count,tol,A,bc,wr(1:count),it,residual,info)
+    call STEOM_eB_davidson(TDA,n,count,tol,[(A(k,k),k=1,n)],apply_dense,bc,wr(1:count),it,residual,info)
     if(info==0) then
       write(*,'(3A,I0,A,I0,A,ES12.4)') 'STEOM-eB Davidson (',manifold,'): ',count,' roots, iterations = ',it, &
                                         ', max residual = ',residual
@@ -49,20 +49,32 @@ subroutine STEOM_eB_spectrum(spin,TDA,Davidson,n,requested,tol,A,bc)
   else
     call print_excitation_energies('STEOM-eB',manifold,count,wr(first:))
   end if
+contains
+  subroutine apply_dense(x,y,transposed)
+    double precision,intent(in) :: x(n)
+    double precision,intent(out) :: y(n)
+    logical,intent(in) :: transposed
+    if(transposed) then
+      y=matmul(transpose(A),x)
+    else
+      y=matmul(A,x)
+    end if
+  end subroutine
 end subroutine
 
-subroutine STEOM_eB_davidson(TDA,n,nRoots,tol,A,bc,roots,iterations,residual,info)
+subroutine STEOM_eB_davidson(TDA,n,nRoots,tol,diagonal,applyA,bc,roots,iterations,residual,info)
 ! Use a common spatial subspace for X and Y. The projected full matrix retains
 ! the Hamiltonian block structure, including independent B and C blocks.
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   implicit none
   logical,intent(in) :: TDA
   integer,intent(in) :: n,nRoots
-  double precision,intent(in) :: tol,A(n,n),bc(merge(0,n,TDA),merge(0,n,TDA),2)
+  double precision,intent(in) :: tol,diagonal(n),bc(merge(0,n,TDA),merge(0,n,TDA),2)
+  external :: applyA
   double precision,intent(out) :: roots(nRoots),residual
   integer,intent(out) :: iterations,info
   integer :: limit,m,k,j,c,components,ld,dim,seed,status,old,idx
-  double precision :: diagonal(n),denominator(n),trial(n),dummy(1,1),floor
+  double precision :: denominator(n),trial(n),dummy(1,1),floor,scale
   logical :: available(n)
   double precision,allocatable :: basis(:,:),av(:,:),bv(:,:),cv(:,:),atv(:,:),projected(:,:),right(:,:),work(:)
   double precision,allocatable :: wr(:),wi(:),vectors(:,:,:),errors(:,:,:),norms(:)
@@ -73,9 +85,6 @@ subroutine STEOM_eB_davidson(TDA,n,nRoots,tol,A,bc,roots,iterations,residual,inf
   allocate(basis(n,limit),av(n,limit),bv(n,merge(0,limit,TDA)),cv(n,merge(0,limit,TDA)),atv(n,merge(0,limit,TDA)))
   allocate(projected(ld,ld),right(ld,ld),work(4*ld),wr(ld),wi(ld),order(ld))
   allocate(vectors(n,components,nRoots),errors(n,components,nRoots),norms(nRoots))
-  do j=1,n
-    diagonal(j)=A(j,j)
-  end do
   floor=sqrt(epsilon(1d0))*max(1d0,maxval(abs(diagonal)))
   info=1
   residual=huge(1d0)
@@ -105,7 +114,15 @@ subroutine STEOM_eB_davidson(TDA,n,nRoots,tol,A,bc,roots,iterations,residual,inf
     do k=1,nRoots
       j=dim-m+k
       idx=order(j)
-      if(wi(idx)/=0d0.or.(.not.TDA.and.wr(j)<=0d0)) return
+      if(.not.TDA.and.wr(j)<=0d0) return
+      ! Nearly degenerate real roots can form a complex pair in the projected
+      ! problem. Use the independent real and imaginary columns of DGEEV as
+      ! trial directions and test each normalized vector in the full space.
+      if(wi(idx)/=0d0) then
+        scale=norm2(right(:dim,idx))
+        if(scale<sqrt(epsilon(1d0))) return
+        right(:dim,idx)=right(:dim,idx)/scale
+      end if
       roots(k)=wr(j)
       vectors(:,1,k)=matmul(basis(:,:m),right(:m,idx))
       errors(:,1,k)=matmul(av(:,:m),right(:m,idx))-roots(k)*vectors(:,1,k)
@@ -118,6 +135,7 @@ subroutine STEOM_eB_davidson(TDA,n,nRoots,tol,A,bc,roots,iterations,residual,inf
     end do
     residual=maxval(norms)
     if(residual<=tol) then
+      if(any(abs(wi(order(dim-m+1:dim-m+nRoots)))>min(tol,1d-8))) return
       info=0
       return
     end if
@@ -155,11 +173,11 @@ contains
     if(length<=100*epsilon(1d0)*initial) return
     m=m+1
     basis(:,m)=trial/length
-    av(:,m)=matmul(A,basis(:,m))
+    call applyA(basis(:,m),av(:,m),.false.)
     if(.not.TDA) then
       bv(:,m)=matmul(bc(:,:,1),basis(:,m))
       cv(:,m)=matmul(bc(:,:,2),basis(:,m))
-      atv(:,m)=matmul(transpose(A),basis(:,m))
+      call applyA(basis(:,m),atv(:,m),.true.)
     end if
   end subroutine
 end subroutine

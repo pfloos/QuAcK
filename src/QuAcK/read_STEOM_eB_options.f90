@@ -1,5 +1,6 @@
 subroutine read_STEOM_eB_options(working_dir,TDA,singlet,triplet,Davidson,nRoots,tolerance,model,minQPWeight, &
-                                  generator,linear1b,order1b,order2b,transformWN,conversionRoots,chargedMethod,chargedFlow)
+                                  generator,linear1b,order1b,order2b,transformWN,conversionRoots,chargedMethod,chargedFlow, &
+                                  maxAmpIter,ampTol,ampDIIS,feedback)
 
   use, intrinsic :: iso_fortran_env, only: iostat_end
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
@@ -9,6 +10,9 @@ subroutine read_STEOM_eB_options(working_dir,TDA,singlet,triplet,Davidson,nRoots
   logical,intent(out) :: TDA,singlet,triplet,Davidson,transformWN
   integer,intent(out) :: model,nRoots,generator,linear1b,order1b,order2b,conversionRoots,chargedMethod
   double precision,intent(out) :: tolerance,minQPWeight,chargedFlow
+  integer,intent(out) :: maxAmpIter,ampDIIS
+  double precision,intent(out) :: ampTol
+  logical,intent(out) :: feedback
   character(512) :: line
   character(1) :: flags(4),extra,wnFlag
   integer :: unit,status,comment
@@ -23,6 +27,10 @@ subroutine read_STEOM_eB_options(working_dir,TDA,singlet,triplet,Davidson,nRoots
   model=1
   chargedMethod=1
   chargedFlow=500d0
+  maxAmpIter=100
+  ampTol=1d-10
+  ampDIIS=8
+  feedback=.true.
   generator=0
   linear1b=0
   order1b=0
@@ -45,6 +53,13 @@ subroutine read_STEOM_eB_options(working_dir,TDA,singlet,triplet,Davidson,nRoots
       read(line,*,iostat=status) chargedMethod,chargedFlow
       if(status /= 0 .and. status /= iostat_end) error stop 'Invalid STEOM-eB SRG flow'
       if(.not.ieee_is_finite(chargedFlow) .or. chargedFlow < 0d0) error stop 'Invalid STEOM-eB SRG flow'
+      cycle
+    end if
+    if(index(adjustl(line),'# STEOM-eB amplitudes:') == 1) then
+      read(unit,'(A)',iostat=status) line
+      if(status/=0) error stop 'Missing STEOM-eB amplitude controls'
+      read(line,*,iostat=status) maxAmpIter,ampTol,ampDIIS,feedback
+      if(status/=0) error stop 'Expected STEOM-eB max_iter, threshold, DIIS and feedback'
       cycle
     end if
     if(index(adjustl(line),'# STEOM-eB:') /= 1) cycle
@@ -73,8 +88,11 @@ subroutine read_STEOM_eB_options(working_dir,TDA,singlet,triplet,Davidson,nRoots
     if(min(order1b,order2b)<1 .or. max(order1b,order2b)>2) error stop 'STEOM-eB operator orders must be 1 or 2'
     if(generator>=3 .and. conversionRoots<1) error stop 'STEOM-eB generators 3 and 4 require positive conversion_roots'
     if(generator<3 .and. conversionRoots/=0) error stop 'STEOM-eB conversion_roots applies to generators 3 and 4'
+  case(4)
+    if(maxAmpIter<1.or.ampDIIS<0.or..not.ieee_is_finite(ampTol).or.ampTol<=0d0) &
+      error stop 'Invalid STEOM-eB amplitude solver controls'
   case default
-    error stop 'Expected STEOM-eB model 1, 2, or 3 (custom)'
+    error stop 'Expected STEOM-eB model 1, 2, 3 (custom), or 4 (creation only)'
   end select
   if(.not.ieee_is_finite(minQPWeight) .or. minQPWeight < 0d0 .or. minQPWeight > 1d0) &
     error stop 'STEOM-eB minimum QP weight must be in [0,1]'
@@ -104,7 +122,7 @@ contains
     read(line,*,iostat=status) flags,nRoots,tolerance
     if(status /= 0) error stop 'Expected STEOM-eB Davidson root count and threshold'
     read(line,*,iostat=status) flags,nRoots,tolerance,model
-    if(status /= 0 .and. status /= iostat_end) error stop 'Expected STEOM-eB model 1, 2, or 3 (custom)'
+    if(status /= 0 .and. status /= iostat_end) error stop 'Expected STEOM-eB model 1, 2, 3 (custom), or 4 (creation only)'
     if(status == iostat_end .and. model/=3) return
     read(line,*,iostat=status) flags,nRoots,tolerance,model,minQPWeight
     if(status /= 0 .and. status /= iostat_end) error stop 'Invalid STEOM-eB minimum QP weight'

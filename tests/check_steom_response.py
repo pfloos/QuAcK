@@ -82,6 +82,54 @@ def check_static_qsgw(directory, atoms, charge):
         np.testing.assert_allclose(roots, np.column_stack((expected[order], weights[order])), atol=2.e-6, rtol=0)
 
 
+def check_creation_only(directory):
+    """HeH+ has nonzero particle and hole scattering and a scalar neutral equation."""
+    mol = gto.M(atom="He 0 0 0; H 0 0 .8", basis="sto-3g", charge=1, verbose=0)
+    hf = scf.RHF(mol).run(conv_tol=1.e-13)
+    eps = hf.mo_energy
+    eri = ao2mo.restore(1, ao2mo.kernel(mol, hf.mo_coeff), 2)
+    gap = eps[1] - eps[0]
+    direct = eri[0, 1, 0, 1]
+    omega = np.sqrt(gap * (gap + 4 * direct))
+    m = np.sqrt(2 * gap / omega) * eri[:, :, 0, 1]
+    poles = eps + [-omega, omega]
+    env = dict(os.environ, QUACK_ROOT=str(ROOT), OMP_NUM_THREADS="1")
+    for charged in (1, 2):
+        if charged == 1:
+            _, vec = np.linalg.eigh(np.block([[np.diag(eps), m], [m.T, np.diag(poles)]]))
+            qp = vec[:, np.argmax(vec[:2] ** 2, axis=1)]
+            graph = np.linalg.solve(qp[:2].T, qp[2:].T).T
+        else:
+            delta = eps[None, :] - poles[:, None]
+            squared = delta[:, :, None]**2 + delta[:, None, :]**2
+            kernel = -np.expm1(-500 * squared) / squared
+            sigma = np.einsum("mp,mq,mpq->pq", m.T, m.T, kernel * (delta[:, :, None] + delta[:, None, :]))
+            vals, rot = np.linalg.eigh(np.diag(eps) + sigma)
+            delta = vals[None, :] - poles[:, None]
+            graph = ((m.T @ rot) * (-np.expm1(-1000 * delta**2) / delta)) @ rot.T
+        hole, particle = -graph[0, 0], graph[1, 1]
+        for feedback in (False, True):
+            # For one pair, all three quadratic tau terms cancel exactly.
+            tau = -m[1, 0] / (omega + gap - feedback * (particle - hole) * (m[1, 1] - m[0, 0]))
+            shift = m[1, 1] * particle + m[0, 0] * hole - 2 * tau * m[0, 1]
+            if charged == 2:
+                shift = sigma[1, 1] - sigma[0, 0]
+            triplet = gap + shift - eri[0, 0, 1, 1] - m[1, 1] * hole - particle * m[0, 0]
+            a = np.array([triplet, triplet + 2 * (direct + tau * m[0, 1])])
+            for tda in ("T", "F"):
+                ref = a if tda == "T" else np.sqrt(a**2 - direct * (direct + 2 * tau * m[0, 1]))
+                for davidson in ("F", "T"):
+                    options = (ROOT / "input/options.default").read_text()
+                    options = input_row(options, "# STEOM-eB charged:", str(charged))
+                    options = input_row(options, "# STEOM-eB amplitudes:", f"100 1e-10 8 {str(feedback)[0]}")
+                    options = input_row(options, "# STEOM-eB:", f"{tda} T T {davidson} 1 1.e-8 4 0.0")
+                    (directory / "input/options").write_text(options)
+                    out = subprocess.check_output([ROOT / "bin/QuAcK", directory], env=env, text=True)
+                    assert "neutral amplitude updates" in out and "switching to dense" not in out
+                    roots = re.findall(r"\|\s+1\s+\|\s+[.\d]+\s+\|\s+([.\d]+)\s+\|", out)
+                    np.testing.assert_allclose(np.array(roots, float), ref * 27.211386246, atol=1e-5, rtol=0)
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         run_case(Path(tmp)/"h2", "H 0 0 0\nH 0 0 .74", 0,
@@ -102,3 +150,4 @@ if __name__ == "__main__":
                   ("3 0.0 1 2 1 2 T", "F"): [20.85924996, 28.10872832]})
         check_static_qsgw(Path(tmp)/"h2", "H 0 0 0; H 0 0 .74", 0)
         check_static_qsgw(Path(tmp)/"heh", "He 0 0 0; H 0 0 .8", 1)
+        check_creation_only(Path(tmp)/"heh")

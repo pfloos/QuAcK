@@ -1,6 +1,6 @@
 subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,nC,nO,nV,nR,nS,eHF,ERI, &
                       model,chargedMethod,chargedDavidson,chargedTolerance,chargedFlow,minQPWeight, &
-                      generator,linear1b,order1b,order2b,transformWN,conversionRoots)
+                      generator,linear1b,order1b,order2b,transformWN,conversionRoots,maxAmpIter,ampTol,ampDIIS,feedback)
 
 ! Restricted neutral response built from a joint GW or static SRG-qsGW wave operator.
 
@@ -13,6 +13,10 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
   integer,intent(in) :: model,chargedMethod,nRoots,nOrb,nC,nO,nV,nR,nS,generator,linear1b,order1b,order2b,conversionRoots
   double precision,intent(in) :: tolerance,chargedTolerance,chargedFlow,minQPWeight,eHF(nOrb),ERI(nOrb,nOrb,nOrb,nOrb)
 
+  integer,intent(in) :: maxAmpIter,ampDIIS
+  double precision,intent(in) :: ampTol
+  logical,intent(in) :: feedback
+
   integer :: nAct,nOcc,nVir,i,j,a,b,ia,jb,fullSize,spin
   integer,allocatable :: keptPairs(:)
   double precision :: ec
@@ -20,13 +24,18 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
   double precision,allocatable :: energies(:),graph(:,:),couplings(:,:,:,:),dressing(:,:)
   double precision,allocatable :: chargedCorrection(:,:)
 
-  logical :: convert,transformKernel
+  double precision,allocatable :: vertex(:,:,:),creationOnly(:,:,:)
+  logical :: convert,transformKernel,iterative
   convert=generator>=3
   transformKernel=transformWN .and. max(order1b,order2b)==2
   write(*,'(/,A,I0)') 'STEOM-eB model = ',model
   write(*,'(A,I0)') '  STEOM-eB charged method = ',chargedMethod
-  write(*,'(A,I0,A,I0,A,2(I0,1X),A,L1)') '  Generator: ',generator, &
-    '  Linear 1-body: ',linear1b,'  1-/2-body orders: ',order1b,order2b,' Transform W_N: ',transformWN
+  if(model==4) then
+    write(*,'(A)') '  Creation-only STEOM-eB with nonlinear neutral amplitudes and bare W_N'
+  else
+    write(*,'(A,I0,A,I0,A,2(I0,1X),A,L1)') '  Generator: ',generator, &
+      '  Linear 1-body: ',linear1b,'  1-/2-body orders: ',order1b,order2b,' Transform W_N: ',transformWN
+  end if
   write(*,'(A,L1,A,L1)') '  TDA response: ',TDA,'   TDA screening: ',TDA_W
   if(nS == 0) then
     write(*,'(A)') '  No active electron-hole pairs.'
@@ -72,7 +81,17 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
   allocate(dressing(nAct,nAct))
   dressing=0d0
   if(allocated(chargedCorrection)) dressing=chargedCorrection
-  call assemble_singles()
+  iterative=model==4.and.TDA.and.Davidson
+  if(model==4) then
+    allocate(vertex(nAct,nAct,nS),creationOnly(nAct,nAct,nS))
+    vertex=sqrt(2d0)*rho(nC+1:nOrb-nR,nC+1:nOrb-nR,:)
+    call STEOM_eB_amplitudes(nAct,nOcc,nS,energies,om,vertex,graph,maxAmpIter,ampTol,ampDIIS,feedback,creationOnly)
+    do i=1,nS
+      call add_one_body_product(vertex(:,:,i),creationOnly(:,:,i),1d0,chargedMethod==1,.not.iterative)
+    end do
+  else
+    call assemble_singles()
+  end if
   do jb=1,nS
     j=(jb-1)/nVir+1
     b=mod(jb-1,nVir)+nOcc+1
@@ -93,10 +112,87 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
     if(spin==1 .and. .not.singlet) cycle
     if(spin==2 .and. .not.triplet) cycle
     if(spin==1) aph=aph+singletShift
-    call STEOM_eB_spectrum(spin,TDA,Davidson,size(aph,1),nRoots,tolerance,aph,couplings(:,:,:,spin))
+    if(iterative) then
+      call creation_spectrum()
+    else
+      call STEOM_eB_spectrum(spin,TDA,Davidson,size(aph,1),nRoots,tolerance,aph,couplings(:,:,:,spin))
+    end if
   end do
 
 contains
+
+  subroutine creation_spectrum()
+    ! aph already contains the bare kernel and dressed one-body terms.
+    ! Contract the induced kernel on demand for the TDA Davidson solver.
+    integer :: dim,count,k,pair,occ,vir,it,info
+    double precision :: residual
+    double precision,allocatable :: diagonal(:),roots(:),matrix(:,:),unit(:)
+    character(7) :: manifold
+
+    dim=size(aph,1)
+    count=min(dim,nRoots)
+    allocate(diagonal(dim),roots(count))
+    manifold=merge('singlet','triplet',spin==1)
+    do k=1,dim
+      pair=k
+      if(allocated(keptPairs)) pair=keptPairs(k)
+      occ=1+(pair-1)/nVir
+      vir=nOcc+1+mod(pair-1,nVir)
+      diagonal(k)=aph(k,k)-dot_product(vertex(vir,vir,:),creationOnly(occ,occ,:)) &
+                          -dot_product(creationOnly(vir,vir,:),vertex(occ,occ,:))
+      if(spin==1) diagonal(k)=diagonal(k)+2d0*dot_product(creationOnly(vir,occ,:),vertex(occ,vir,:))
+    end do
+    call STEOM_eB_davidson(.true.,dim,count,tolerance,diagonal,apply_creation,couplings(:,:,:,spin),roots,it,residual,info)
+    if(info==0) then
+      write(*,'(3A,I0,A,I0,A,ES12.4)') 'STEOM-eB Davidson (',manifold,'): ',count,' roots, iterations = ',it, &
+                                        ', max residual = ',residual
+      call print_excitation_energies('STEOM-eB',manifold,count,roots)
+    else
+      write(*,'(3A)') 'STEOM-eB Davidson (',manifold,'): switching to dense diagonalization'
+      allocate(matrix(dim,dim),unit(dim))
+      unit=0d0
+      do k=1,dim
+        unit(k)=1d0
+        call apply_creation(unit,matrix(:,k),.false.)
+        unit(k)=0d0
+      end do
+      call STEOM_eB_spectrum(spin,.true.,.false.,dim,count,tolerance,matrix,couplings(:,:,:,spin))
+    end if
+  end subroutine creation_spectrum
+
+  subroutine apply_creation(x,y,transposed)
+    double precision,intent(in) :: x(size(aph,1))
+    double precision,intent(out) :: y(size(aph,1))
+    logical,intent(in) :: transposed
+    double precision :: trial(nS),r(nVir,nOcc),sigma(nVir,nOcc),projection
+    integer :: mode,v
+
+    if(transposed) error stop 'STEOM-eB creation-only product requires forward TDA'
+    v=nOcc+1
+    if(allocated(keptPairs)) then
+      trial=0d0
+      trial(keptPairs)=x
+    else
+      trial=x
+    end if
+    r=reshape(trial,shape(r))
+    sigma=0d0
+    do mode=1,nS
+      sigma=sigma-matmul(vertex(v:,v:,mode),matmul(r,creationOnly(:nOcc,:nOcc,mode))) &
+                 -matmul(creationOnly(v:,v:,mode),matmul(r,vertex(:nOcc,:nOcc,mode)))
+      if(spin==1) then
+        projection=sum(vertex(v:,:nOcc,mode)*r)
+        sigma=sigma+2d0*projection*creationOnly(v:,:nOcc,mode)
+      end if
+    end do
+    trial=reshape(sigma,[nS])
+    y=matmul(aph,x)
+    if(allocated(keptPairs)) then
+      y=y+trial(keptPairs)
+    else
+      y=y+trial
+    end if
+  end subroutine apply_creation
 
   subroutine charged_amplitudes(graph)
     double precision,allocatable,intent(out) :: graph(:,:)
@@ -120,7 +216,7 @@ contains
       call static_qsGW_amplitudes(nAux,fock,B,D,graph,poles,weights)
       write(*,'(A)') '  Static SRG-qsGW roots: orbital       energy (Eh)        QP weight'
     else
-      call RGW_COT_wave_operator(chargedDavidson,chargedTolerance,nAct,nAux,fock,B,D,energies,0d0, &
+      call RGW_COT_wave_operator(chargedDavidson,chargedTolerance,nAct,nAux,fock,B,D,energies,0d0,model==4, &
                                 poles,graph,weights,condition,residual,info)
       if(info /= 0) then
         write(*,'(A,I0)') 'STEOM-eB joint GW wave operator failed with info = ',info
@@ -194,9 +290,13 @@ contains
     call dgemm('N','T',nAux,nAct,nAct,1d0,lift,nAux,vectors,nAct,0d0,graph,nAux)
     if(.not.all(ieee_is_finite(graph))) error stop 'Nonfinite static qsGW wave operator in STEOM-eB'
 
-    ! Replace the common B*S term by the static self-energy while keeping
-    ! the neutral Wick and quadratic corrections of the selected model.
-    chargedCorrection=sigma-matmul(B,graph)
+    ! Model 4 uses the static potential for the entire one-body shift.
+    ! Models 1-3 replace the common B*graph term and retain their corrections.
+    if(model==4) then
+      chargedCorrection=sigma
+    else
+      chargedCorrection=sigma-matmul(B,graph)
+    end if
     write(*,'(A,I0,A,ES12.4)') '  Static SRG-qsGW physical dimension: ',nAct,', SRG flow: ',chargedFlow
   end subroutine static_qsGW_amplitudes
 

@@ -1,4 +1,4 @@
-subroutine RGW_COT_roots(useDavidson,tolerance,nAct,nAux,f,B,D,reference,rootWidth,energies,roots,info)
+subroutine RGW_COT_roots(useDavidson,tolerance,nAct,nAux,f,B,D,reference,rootWidth,groupDegenerate,energies,roots,info)
 
 ! Select one distinct GW pole for each active HF orbital, for the symmetric
 ! supermatrix [f, B; transpose(B), diag(D)].
@@ -6,7 +6,7 @@ subroutine RGW_COT_roots(useDavidson,tolerance,nAct,nAux,f,B,D,reference,rootWid
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   implicit none
 
-  logical,intent(in) :: useDavidson
+  logical,intent(in) :: useDavidson,groupDegenerate
   integer,intent(in) :: nAct,nAux
   double precision,intent(in) :: tolerance,f(nAct,nAct),B(nAct,nAux),D(nAux),reference(nAct),rootWidth
   double precision,intent(out) :: energies(nAct),roots(nAct+nAux,nAct)
@@ -195,7 +195,28 @@ contains
     double precision,intent(inout) :: weights(:,:)
     double precision,intent(in) :: poles(:)
     integer,intent(out) :: picked(nAct)
-    integer :: j
+    integer :: j,first,last
+    double precision :: groupWeight(size(weights,1))
+
+    ! A rotation within a degenerate orbital space redistributes individual
+    ! overlaps. Follow the total projection to keep the multiplet together.
+    if(groupDegenerate) then
+      first=1
+      do while(first<=nAct)
+        last=first
+        do while(last<nAct)
+          if(abs(reference(last+1)-reference(first))>1d-8) exit
+          last=last+1
+        end do
+        if(last>first) then
+          groupWeight=sum(weights(:,first:last),dim=2)
+          do j=first,last
+            weights(:,j)=groupWeight
+          end do
+        end if
+        first=last+1
+      end do
+    end if
 
     if(rootWidth > 0d0) then
       do j=1,nAct
@@ -245,13 +266,13 @@ subroutine RGW_COT_auxiliaries(nOrb,nAct,nC,nOcc,nS,eRef,Om,rho,B,D)
   end do
 end subroutine RGW_COT_auxiliaries
 
-subroutine RGW_COT_wave_operator(useDavidson,tolerance,nAct,nAux,f,B,D,reference,rootWidth, &
+subroutine RGW_COT_wave_operator(useDavidson,tolerance,nAct,nAux,f,B,D,reference,rootWidth,groupDegenerate, &
                                 energies,S,weights,condition,residual,info)
 
 ! Match the physical and auxiliary projections of the same joint roots.
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   implicit none
-  logical,intent(in) :: useDavidson
+  logical,intent(in) :: useDavidson,groupDegenerate
   integer,intent(in) :: nAct,nAux
   double precision,intent(in) :: tolerance,f(nAct,nAct),B(nAct,nAux),D(nAux),reference(nAct),rootWidth
   double precision,intent(out) :: energies(nAct),S(nAux,nAct),weights(nAct),condition,residual
@@ -262,7 +283,7 @@ subroutine RGW_COT_wave_operator(useDavidson,tolerance,nAct,nAux,f,B,D,reference
 
   nH=nAct+nAux
   allocate(roots(nH,nAct),physical(nAct,nAct))
-  call RGW_COT_roots(useDavidson,tolerance,nAct,nAux,f,B,D,reference,rootWidth,energies,roots,info)
+  call RGW_COT_roots(useDavidson,tolerance,nAct,nAux,f,B,D,reference,rootWidth,groupDegenerate,energies,roots,info)
   if(info /= 0) return
 
   physical=roots(1:nAct,:)
