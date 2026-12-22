@@ -88,11 +88,11 @@ subroutine read_STEOM_eB_options(working_dir,TDA,singlet,triplet,Davidson,nRoots
     if(min(order1b,order2b)<1 .or. max(order1b,order2b)>2) error stop 'STEOM-eB operator orders must be 1 or 2'
     if(generator>=3 .and. conversionRoots<1) error stop 'STEOM-eB generators 3 and 4 require positive conversion_roots'
     if(generator<3 .and. conversionRoots/=0) error stop 'STEOM-eB conversion_roots applies to generators 3 and 4'
-  case(4)
+  case(4,5)
     if(maxAmpIter<1.or.ampDIIS<0.or..not.ieee_is_finite(ampTol).or.ampTol<=0d0) &
       error stop 'Invalid STEOM-eB amplitude solver controls'
   case default
-    error stop 'Expected STEOM-eB model 1, 2, 3 (custom), or 4 (creation only)'
+    error stop 'Expected STEOM-eB model 1, 2, 3 (custom), 4 or 5'
   end select
   if(.not.ieee_is_finite(minQPWeight) .or. minQPWeight < 0d0 .or. minQPWeight > 1d0) &
     error stop 'STEOM-eB minimum QP weight must be in [0,1]'
@@ -122,7 +122,7 @@ contains
     read(line,*,iostat=status) flags,nRoots,tolerance
     if(status /= 0) error stop 'Expected STEOM-eB Davidson root count and threshold'
     read(line,*,iostat=status) flags,nRoots,tolerance,model
-    if(status /= 0 .and. status /= iostat_end) error stop 'Expected STEOM-eB model 1, 2, 3 (custom), or 4 (creation only)'
+    if(status /= 0 .and. status /= iostat_end) error stop 'Expected STEOM-eB model 1, 2, 3 (custom), 4 or 5'
     if(status == iostat_end .and. model/=3) return
     read(line,*,iostat=status) flags,nRoots,tolerance,model,minQPWeight
     if(status /= 0 .and. status /= iostat_end) error stop 'Invalid STEOM-eB minimum QP weight'

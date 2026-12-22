@@ -115,7 +115,7 @@ generator and kernel settings from the six fields after `min_QP_weight`.
 The response, spin selection, Davidson settings, and minimum QP weight can
 be set independently for every model. The template shows the model `1`
 values in the last six fields.
-All models obtain the four amplitude blocks of \(s=R_QR_P^{-1}\) with the
+Models 1–4 obtain the four amplitude blocks of \(s=R_QR_P^{-1}\) with the
 charged method selected on a separate row.
 
 ```text
@@ -187,6 +187,40 @@ In TDA, Davidson applies this induced kernel to trial vectors directly.
 Full response uses the projected blocks defined below. The induced
 term enters the doubles-from-reference block B, while C retains the
 bare interaction because the occupied–virtual creation block vanishes.
+
+#### Model 5 with electronic singles and quasi-boson doubles
+
+Set the seventh field of the STEOM-eB row to 5. This example requests ten
+singlets and ten triplets in TDA with Davidson. Set the first flag to F for
+the full projected response. The GW option TDA_W independently selects the screening.
+
+    # STEOM-eB amplitudes: max_iter threshold DIIS feedback
+    100 1.e-10 8 T
+    # STEOM-eB: TDA singlet triplet Davidson n_roots threshold model min_QP_weight
+    T T T T 10 1.e-8 5 0.0
+
+Model 5 solves the electronic singles and electron–hole plus one-boson
+amplitudes together. The convergence criterion is the norm of the combined
+residual in hartree. DIIS histories of 0 or 1 disable extrapolation.
+The one-boson residual is reported separately. Its scalar vertex enters the
+charged matrices and effective one-body Hamiltonian. No pure bosonic singles
+or two-boson amplitudes are optimized.
+
+Separate dressed IP and EA problems determine the hole and particle blocks
+of the creation-only generator. The joint GW / static qsGW selector, SRG
+flow and model 4 feedback flag have no effect here. Use the Davidson flag
+and threshold on the COT row for both charged solves. Dense charged solves
+are limited to 4000 configurations per sector. Davidson follows the primary
+orbital character of the right eigenvectors, grouped over degenerate HF
+orbitals. Diffuse high virtual states can require many iterations. The
+reported primary weight is the squared primary norm of the normalized
+right eigenvector, not a biorthogonal residue. The minimum weight filter
+acts on both parent orbitals after the charged solves.
+
+The neutral kernel uses the singles-transformed vertices and the bare
+residual Coulomb interaction. The response Davidson flag is independent
+of the charged solver. As in model 4, TDA Davidson applies the induced
+interaction directly, while full response uses explicit coupling blocks.
 
 #### Custom generator and kernel
 

@@ -2,7 +2,7 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
                       model,chargedMethod,chargedDavidson,chargedTolerance,chargedFlow,minQPWeight, &
                       generator,linear1b,order1b,order2b,transformWN,conversionRoots,maxAmpIter,ampTol,ampDIIS,feedback)
 
-! Restricted neutral response built from a joint GW or static SRG-qsGW wave operator.
+! Restricted neutral response built from GW, static SRG-qsGW, or dressed IP/EA sectors.
 
   use, intrinsic :: iso_fortran_env, only: int64
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
@@ -22,16 +22,18 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
   double precision :: ec
   double precision,allocatable :: aph(:,:),bph(:,:),singletShift(:,:),om(:),xpY(:,:),xmY(:,:),rho(:,:,:)
   double precision,allocatable :: energies(:),graph(:,:),couplings(:,:,:,:),dressing(:,:)
-  double precision,allocatable :: chargedCorrection(:,:)
+  double precision,allocatable :: chargedCorrection(:,:),scalar(:),modelPoles(:),modelWeights(:)
 
   double precision,allocatable :: vertex(:,:,:),creationOnly(:,:,:)
   logical :: convert,transformKernel,iterative
   convert=generator>=3
   transformKernel=transformWN .and. max(order1b,order2b)==2
   write(*,'(/,A,I0)') 'STEOM-eB model = ',model
-  write(*,'(A,I0)') '  STEOM-eB charged method = ',chargedMethod
+  if(model/=5) write(*,'(A,I0)') '  STEOM-eB charged method = ',chargedMethod
   if(model==4) then
     write(*,'(A)') '  Creation-only STEOM-eB with nonlinear neutral amplitudes and bare W_N'
+  else if(model==5) then
+    write(*,'(A,L1)') '  Electronic singles and quasi-boson doubles, bare W_N, dressed IP/EA Davidson = ',chargedDavidson
   else
     write(*,'(A,I0,A,I0,A,2(I0,1X),A,L1)') '  Generator: ',generator, &
       '  Linear 1-body: ',linear1b,'  1-/2-body orders: ',order1b,order2b,' Transform W_N: ',transformWN
@@ -58,7 +60,16 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
   allocate(rho(nOrb,nOrb,nS))
   call RGW_excitation_density(nOrb,nC,nO,nR,nS,ERI,xpY,rho)
   deallocate(xpY,xmY)
-  call charged_amplitudes(graph)
+  if(model==5) then
+    allocate(vertex(nAct,nAct,nS),creationOnly(nAct,nAct,nS),scalar(nS),modelPoles(nAct),modelWeights(nAct))
+    vertex=sqrt(2d0)*rho(nC+1:nOrb-nR,nC+1:nOrb-nR,:)
+    call STEOM_eB_model5(nAct,nOcc,nS,energies,om,vertex,maxAmpIter,ampTol,ampDIIS,chargedDavidson, &
+                         chargedTolerance,creationOnly,scalar,modelPoles,modelWeights)
+    write(*,'(A)') '  Dressed IP/EA roots:   orbital       energy (Eh)   primary weight'
+    call report_charged(modelPoles,modelWeights)
+  else
+    call charged_amplitudes(graph)
+  end if
   if(allocated(keptPairs)) then
     if(size(keptPairs)==0) return
   end if
@@ -81,13 +92,16 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
   allocate(dressing(nAct,nAct))
   dressing=0d0
   if(allocated(chargedCorrection)) dressing=chargedCorrection
-  iterative=model==4.and.TDA.and.Davidson
+  iterative=model>=4.and.TDA.and.Davidson
   if(model==4) then
     allocate(vertex(nAct,nAct,nS),creationOnly(nAct,nAct,nS))
     vertex=sqrt(2d0)*rho(nC+1:nOrb-nR,nC+1:nOrb-nR,:)
     call STEOM_eB_amplitudes(nAct,nOcc,nS,energies,om,vertex,graph,maxAmpIter,ampTol,ampDIIS,feedback,creationOnly)
+  end if
+  if(model>=4) then
     do i=1,nS
-      call add_one_body_product(vertex(:,:,i),creationOnly(:,:,i),1d0,chargedMethod==1,.not.iterative)
+      if(model==5) dressing=dressing+scalar(i)*creationOnly(:,:,i)
+      call add_one_body_product(vertex(:,:,i),creationOnly(:,:,i),1d0,model==5.or.chargedMethod==1,.not.iterative)
     end do
   else
     call assemble_singles()
@@ -102,7 +116,8 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
       if(a == b) aph(ia,jb)=aph(ia,jb)-dressing(j,i)
     end do
   end do
-  deallocate(graph,rho,bph)
+  if(allocated(graph)) deallocate(graph)
+  deallocate(rho,bph)
   if(allocated(keptPairs)) then
     aph=aph(keptPairs,keptPairs)
     if(singlet) singletShift=singletShift(keptPairs,keptPairs)
@@ -181,7 +196,7 @@ contains
       sigma=sigma-matmul(vertex(v:,v:,mode),matmul(r,creationOnly(:nOcc,:nOcc,mode))) &
                  -matmul(creationOnly(v:,v:,mode),matmul(r,vertex(:nOcc,:nOcc,mode)))
       if(spin==1) then
-        projection=sum(vertex(v:,:nOcc,mode)*r)
+        projection=sum(transpose(vertex(:nOcc,v:,mode))*r)
         sigma=sigma+2d0*projection*creationOnly(v:,:nOcc,mode)
       end if
     end do
@@ -225,6 +240,17 @@ contains
       write(*,'(A,ES12.4)') '  Joint GW Bloch residual (Eh) = ',residual
       write(*,'(A)') '  Joint GW roots:        orbital       energy (Eh)        QP weight'
     end if
+    call report_charged(poles,weights)
+    first=nOcc*nS+1
+    last=nOcc*nS
+    crossFromHoles=norm2(graph(first:nAux,1:nOcc))
+    crossFromParticles=norm2(graph(1:last,nOcc+1:nAct))
+    write(*,'(A,2ES12.4)') '  GW cross-block norms (hole, particle) = ',crossFromHoles,crossFromParticles
+  end subroutine charged_amplitudes
+
+  subroutine report_charged(poles,weights)
+    double precision,intent(in) :: poles(nAct),weights(nAct)
+    integer :: q
     do q=1,nAct
       write(*,'(22X,I9,2F17.8)') nC+q,poles(q),weights(q)
     end do
@@ -246,12 +272,7 @@ contains
         end do
       end block
     end if
-    first=nOcc*nS+1
-    last=nOcc*nS
-    crossFromHoles=norm2(graph(first:nAux,1:nOcc))
-    crossFromParticles=norm2(graph(1:last,nOcc+1:nAct))
-    write(*,'(A,2ES12.4)') '  GW cross-block norms (hole, particle) = ',crossFromHoles,crossFromParticles
-  end subroutine charged_amplitudes
+  end subroutine report_charged
 
   subroutine static_qsGW_amplitudes(nAux,fock,B,D,graph,poles,weights)
     integer,intent(in) :: nAux

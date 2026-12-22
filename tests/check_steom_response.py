@@ -130,6 +130,91 @@ def check_creation_only(directory):
                     np.testing.assert_allclose(np.array(roots, float), ref * 27.211386246, atol=1e-5, rtol=0)
 
 
+def check_model5(directory):
+    """Independent scalar reduction for HeH+ with nonzero singles and boson residual."""
+    from scipy.optimize import root
+
+    mol = gto.M(atom="He 0 0 0; H 0 0 .8", basis="sto-3g", charge=1, verbose=0)
+    hf = scf.RHF(mol).run(conv_tol=1.e-13)
+    eps = hf.mo_energy
+    eri = ao2mo.restore(1, ao2mo.kernel(mol, hf.mo_coeff), 2)
+    gap = eps[1] - eps[0]
+    direct = eri[0, 1, 0, 1]
+    omega = np.sqrt(gap * (gap + 4 * direct))
+    m = np.sqrt(2 * gap / omega) * eri[:, :, 0, 1]
+    diff, g = m[1, 1] - m[0, 0], m[0, 1]
+
+    # The scalar closed-shell T1 and T2 residuals simplify substantially.
+    def equations(x):
+        t, tau = x
+        return [gap*t + diff*tau, g + diff*t - g*t*t + (gap+omega)*tau]
+
+    solution = root(equations, [0., -g/(gap+omega)])
+    assert solution.success
+    t, tau = solution.x
+    assert abs(g*t) > 1.e-5
+    p, q = m[0, 0] + g*t, m[1, 1] - g*t
+    poles, weights, graph = [], [], []
+    for sign, e, coupling in [(-1, eps[0], p-2*g*t), (1, eps[1], q+2*g*t)]:
+        vals, vec = np.linalg.eigh([[e-sign*g*tau, coupling], [coupling, e+sign*omega]])
+        k = np.argmax(vec[0]**2)
+        poles.append(vals[k])
+        weights.append(vec[0, k]**2)
+        graph.append(vec[1, k]/vec[0, k])
+    triplet = poles[1]-poles[0]-eri[0, 0, 1, 1]+q*graph[0]-p*graph[1]
+    a = np.array([triplet, triplet+2*(direct+g*tau)])
+    env = dict(os.environ, QUACK_ROOT=str(ROOT), OMP_NUM_THREADS="1")
+    for davidson in ("F", "T"):
+        for tda in ("F", "T"):
+            options = (ROOT / "input/options.default").read_text()
+            options = input_row(options, "# COT:", f"{davidson} F 1e-10 64 1e-6 5 0 F 500")
+            options = input_row(options, "# STEOM-eB:", f"{tda} T T {davidson} 1 1e-8 5")
+            (directory / "input/options").write_text(options)
+            out = subprocess.check_output([ROOT / "bin/QuAcK", directory], env=env, text=True)
+            assert "switching to dense" not in out
+            table = out.split("Dressed IP/EA roots:", 1)[1].splitlines()[1:3]
+            qp = np.array([line.split()[1:] for line in table], dtype=float)
+            np.testing.assert_allclose(qp, np.column_stack((poles, weights)), atol=2.e-6, rtol=0)
+            roots = re.findall(r"\|\s+1\s+\|\s+[.\d]+\s+\|\s+([.\d]+)\s+\|", out)
+            d = g + diff*t - g*t*t
+            ref = a if tda == "T" else np.sqrt(a**2 - direct*(direct + 2*d*tau))
+            np.testing.assert_allclose(np.array(roots, float), ref * 27.211386246, atol=1e-5, rtol=0)
+
+
+def check_model5_water(directory):
+    """Multiple occupied and virtual orbitals exercise nonsymmetric relaxed vertices."""
+    (directory / "mol").mkdir(parents=True)
+    (directory / "input").mkdir()
+    (directory / "mol/system.xyz").write_text(
+        "3\n\nO 0 0 -0.06990253\nH 0 0.75753211 0.51843474\nH 0 -0.75753211 0.51843474\n")
+    methods = input_row((ROOT / "input/methods.default").read_text(), "# RHF ", "T F F F F F F F F")
+    (directory / "input/methods").write_text(input_row(methods, "# STEOM-eB", "T"))
+    env = dict(os.environ, QUACK_ROOT=str(ROOT), OMP_NUM_THREADS="1")
+    for tda in ("T", "F"):
+        for davidson in ("F", "T"):
+            options = input_row((ROOT / "input/options.default").read_text(), "# HF:",
+                                "256 1.e-10 5 1 0.0 0.0 F F F F F F")
+            options = input_row(options, "# COT:", f"{davidson} F 1e-10 64 1e-6 5 0 F 500")
+            options = input_row(options, "# STEOM-eB:", f"{tda} T T {davidson} 8 1e-8 5 0.0")
+            (directory / "input/options").write_text(options)
+            command = [ROOT / "bin/QuAcK", directory]
+            if not (directory / "int").exists():
+                command = [sys.executable, ROOT / "PyDuck.py", "-x", "system", "-b",
+                           ROOT / "basis/6-31g", "--working_dir", directory]
+            out = subprocess.check_output(command, env=env, text=True, stderr=subprocess.STDOUT)
+            assert "switching to dense" not in out
+            table = out.split("Dressed IP/EA roots:", 1)[1].splitlines()[1:14]
+            qp = np.array([line.split()[1:] for line in table], dtype=float)
+            states = re.findall(r"\|\s+(\d+)\s+\|\s+[.\d]+\s+\|\s+([.\d]+)\s+\|", out)
+            energies = [float(value) for index, value in states if int(index) <= 8]
+            assert len(energies) == 16 and qp.shape == (13, 2)
+            if davidson == "F":
+                expected_qp, expected = qp, energies
+            else:
+                np.testing.assert_allclose(qp, expected_qp, atol=1e-7, rtol=0)
+                np.testing.assert_allclose(energies, expected, atol=2e-6, rtol=0)
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         run_case(Path(tmp)/"h2", "H 0 0 0\nH 0 0 .74", 0,
@@ -151,3 +236,5 @@ if __name__ == "__main__":
         check_static_qsgw(Path(tmp)/"h2", "H 0 0 0; H 0 0 .74", 0)
         check_static_qsgw(Path(tmp)/"heh", "He 0 0 0; H 0 0 .8", 1)
         check_creation_only(Path(tmp)/"heh")
+        check_model5(Path(tmp)/"heh")
+        check_model5_water(Path(tmp)/"water")

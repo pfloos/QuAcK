@@ -34,9 +34,9 @@
            0 0 3 T F T 1
 # COT: Davidson TDA_COT Davidson_threshold maxSCF thresh DIIS root_width SRG flow
        T        F       1.0e-10            64     1.0e-6 5    0.0        F   500.0
-# STEOM-eB charged: method(1=joint_GW,2=static_SRG-qsGW) flow
+# STEOM-eB charged: method(1=joint_GW,2=static_SRG-qsGW) flow (models 1-4, model 5 uses dressed IP/EA)
                     1                                  500.0
-# STEOM-eB amplitudes: max_iter threshold DIIS feedback (model 4, creation only)
+# STEOM-eB amplitudes: max_iter threshold DIIS feedback (models 4 and 5, feedback only for 4)
                        100      1.0e-10   8    T
 # STEOM-eB: TDA singlet triplet Davidson n_roots threshold model min_QP_weight generator linear_1b order_1b order_2b transform_WN conversion_roots
             F   T       T       F        5       1.0e-8   1     0.0           1         1         1        1        F            0
