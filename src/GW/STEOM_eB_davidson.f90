@@ -5,7 +5,9 @@ subroutine STEOM_eB_spectrum(spin,TDA,Davidson,n,requested,tol,A,bc)
   integer,intent(in) :: spin,n,requested
   logical,intent(in) :: TDA,Davidson
   double precision,intent(in) :: tol,A(n,n),bc(merge(0,n,TDA),merge(0,n,TDA),2)
-  integer :: count,dim,k,info,it,first
+  integer :: count,dim,k,info,it,first,ldv
+  character :: show
+  double precision,allocatable :: vec(:,:)
   character(7) :: manifold
   double precision :: residual,dummy(1,1)
   double precision,allocatable :: matrix(:,:),wr(:),wi(:),work(:)
@@ -33,11 +35,19 @@ subroutine STEOM_eB_spectrum(spin,TDA,Davidson,n,requested,tol,A,bc)
     matrix(n+1:,:n)=-bc(:,:,2)
     matrix(n+1:,n+1:)=-transpose(A)
   end if
-  call dgeev('N','N',dim,matrix,dim,wr,wi,dummy,1,dummy,1,work,size(work),info)
+  call get_environment_variable('QUACK_STEOM_VECTORS',show)
+  ldv=merge(dim,1,TDA.and.show=='1')
+  allocate(vec(ldv,ldv))
+  call dgeev('N',merge('V','N',TDA.and.show=='1'),dim,matrix,dim,wr,wi,dummy,1,vec,ldv,work,size(work),info)
   if(info/=0.or..not.all(ieee_is_finite(wr)).or..not.all(ieee_is_finite(wi))) error stop 'STEOM-eB diagonalization failed'
   order=[(k,k=1,dim)]
   call quick_sort(wr,order,dim)
   wi=wi(order)
+  if(TDA.and.show=='1') then
+    do k=1,min(n,requested)
+      if(abs(wi(k))<1d-12) write(*,'(A,I6,*(1X,ES24.15))') 'STEOM vector ',k,wr(k),vec(:,order(k))
+    end do
+  end if
   first=dim-n+1
   if((.not.TDA.and.wr(first)<=0d0).or.any(abs(wi(first:first+count-1))>1d-8)) then
     ! Include both signs for marginal or complex full-response pairs.
@@ -79,6 +89,7 @@ subroutine STEOM_eB_davidson(TDA,n,nRoots,tol,diagonal,applyA,bc,roots,iteration
   double precision,allocatable :: basis(:,:),av(:,:),bv(:,:),cv(:,:),atv(:,:),projected(:,:),right(:,:),work(:)
   double precision,allocatable :: wr(:),wi(:),vectors(:,:,:),errors(:,:,:),norms(:)
   integer,allocatable :: order(:)
+  character :: show
   components=merge(1,2,TDA)
   limit=min(n,max(32,6*nRoots+8))
   ld=components*limit
@@ -136,6 +147,12 @@ subroutine STEOM_eB_davidson(TDA,n,nRoots,tol,diagonal,applyA,bc,roots,iteration
     residual=maxval(norms)
     if(residual<=tol) then
       if(any(abs(wi(order(dim-m+1:dim-m+nRoots)))>min(tol,1d-8))) return
+      call get_environment_variable('QUACK_STEOM_VECTORS',show)
+      if(TDA.and.show=='1') then
+        do k=1,nRoots
+          write(*,'(A,I6,*(1X,ES24.15))') 'STEOM vector ',k,roots(k),vectors(:,1,k)
+        end do
+      end if
       info=0
       return
     end if

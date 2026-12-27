@@ -130,7 +130,7 @@ def check_creation_only(directory):
                     np.testing.assert_allclose(np.array(roots, float), ref * 27.211386246, atol=1e-5, rtol=0)
 
 
-def check_model5(directory):
+def check_dressed(directory, model):
     """Independent scalar reduction for HeH+ with nonzero singles and boson residual."""
     from scipy.optimize import root
 
@@ -145,9 +145,17 @@ def check_model5(directory):
     diff, g = m[1, 1] - m[0, 0], m[0, 1]
 
     # The scalar closed-shell T1 and T2 residuals simplify substantially.
+    kernel = 2*direct - eri[0, 0, 1, 1] if model == 6 else 0.
+
+    def displacement(t, tau):
+        return -2*g*t/(omega+2*g*tau) if model == 6 else 0.
+
     def equations(x):
         t, tau = x
-        return [gap*t + diff*tau, g + diff*t - g*t*t + (gap+omega)*tau]
+        z = displacement(t, tau)
+        d = g + diff*t - g*t*t
+        return [(gap+kernel)*t + diff*tau + z*d,
+                d + (gap+omega+kernel+z*(diff-2*g*t))*tau]
 
     solution = root(equations, [0., -g/(gap+omega)])
     assert solution.success
@@ -156,7 +164,11 @@ def check_model5(directory):
     p, q = m[0, 0] + g*t, m[1, 1] - g*t
     poles, weights, graph = [], [], []
     for sign, e, coupling in [(-1, eps[0], p-2*g*t), (1, eps[1], q+2*g*t)]:
-        vals, vec = np.linalg.eigh([[e-sign*g*tau, coupling], [coupling, e+sign*omega]])
+        z = displacement(t, tau)
+        vertex = p if sign == -1 else q
+        e += z*vertex
+        reverse = vertex-sign*tau*z*g if model == 6 else coupling
+        vals, vec = np.linalg.eig([[e-sign*g*tau, coupling], [reverse, e+sign*omega]])
         k = np.argmax(vec[0]**2)
         poles.append(vals[k])
         weights.append(vec[0, k]**2)
@@ -168,7 +180,7 @@ def check_model5(directory):
         for tda in ("F", "T"):
             options = (ROOT / "input/options.default").read_text()
             options = input_row(options, "# COT:", f"{davidson} F 1e-10 64 1e-6 5 0 F 500")
-            options = input_row(options, "# STEOM-eB:", f"{tda} T T {davidson} 1 1e-8 5")
+            options = input_row(options, "# STEOM-eB:", f"{tda} T T {davidson} 1 1e-8 {model}")
             (directory / "input/options").write_text(options)
             out = subprocess.check_output([ROOT / "bin/QuAcK", directory], env=env, text=True)
             assert "switching to dense" not in out
@@ -177,7 +189,7 @@ def check_model5(directory):
             np.testing.assert_allclose(qp, np.column_stack((poles, weights)), atol=2.e-6, rtol=0)
             roots = re.findall(r"\|\s+1\s+\|\s+[.\d]+\s+\|\s+([.\d]+)\s+\|", out)
             d = g + diff*t - g*t*t
-            ref = a if tda == "T" else np.sqrt(a**2 - direct*(direct + 2*d*tau))
+            ref = a if tda == "T" or model == 6 else np.sqrt(a**2 - direct*(direct + 2*d*tau))
             np.testing.assert_allclose(np.array(roots, float), ref * 27.211386246, atol=1e-5, rtol=0)
 
 
@@ -236,5 +248,6 @@ if __name__ == "__main__":
         check_static_qsgw(Path(tmp)/"h2", "H 0 0 0; H 0 0 .74", 0)
         check_static_qsgw(Path(tmp)/"heh", "He 0 0 0; H 0 0 .8", 1)
         check_creation_only(Path(tmp)/"heh")
-        check_model5(Path(tmp)/"heh")
+        for model in (5, 6):
+            check_dressed(Path(tmp)/"heh", model)
         check_model5_water(Path(tmp)/"water")

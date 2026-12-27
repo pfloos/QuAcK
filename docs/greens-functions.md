@@ -188,6 +188,42 @@ Full response uses the projected blocks defined below. The induced
 term enters the doubles-from-reference block B, while C retains the
 bare interaction because the occupied–virtual creation block vanishes.
 
+#### STEOM-eB with electronic and bosonic singles (model 6)
+
+Select STEOM-eB in methods. These rows request sixteen states per spin
+with Davidson in the charged and neutral problems.
+
+    # COT: Davidson TDA_COT Davidson_threshold maxSCF thresh DIIS root_width SRG flow
+    T F 1.e-9 64 1.e-6 5 0 F 500
+    # STEOM-eB amplitudes: max_iter threshold DIIS feedback
+    100 1.e-10 8 T
+    # STEOM-eB: TDA singlet triplet Davidson n_roots threshold model min_QP_weight
+    T T T T 16 1.e-8 6 0.0
+
+Use TDA_W = F on the GW row for full dRPA screening. The neutral
+excitation problem is forward only for this model, regardless of the
+response TDA flag. The final space is electronic singles. The bosonic
+singles enter through the reference displacement. There are no pure
+two-boson amplitudes.
+
+The electronic singles and mixed electron-hole plus boson amplitudes
+both include the singlet CIS interaction. At each update a linear solve
+eliminates the boson displacement. Its potential enters both residuals,
+the dressed IP and EA blocks and the final one-body operator. The two
+charged couplings are generally different. The printed vacuum shift is
+relative to the starting electron–boson vacuum.
+
+As for model 5, use the COT Davidson controls for the separate charged
+problems. The solver follows HF character, replacing a projected direction
+of norm below 0.001 after orthogonalization by the largest remaining
+direction. After 200 iterations it also uses overlap with the preceding
+Ritz vectors. These numerical choices can change which satellite is
+selected. Inspect the smallest primary singular value and the signed
+spectrum, especially for diffuse bases. A converged eigenpair alone does
+not establish a reliable assignment. Set QUACK_STEOM_VECTORS=1 to print
+real forward right eigenvectors in occupied-major order with energies in
+hartree. The charged method selector and feedback flag do not apply.
+
 #### Model 5 with electronic singles and quasi-boson doubles
 
 Set the seventh field of the STEOM-eB row to 5. This example requests ten

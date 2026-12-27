@@ -29,9 +29,12 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
   convert=generator>=3
   transformKernel=transformWN .and. max(order1b,order2b)==2
   write(*,'(/,A,I0)') 'STEOM-eB model = ',model
-  if(model/=5) write(*,'(A,I0)') '  STEOM-eB charged method = ',chargedMethod
+  if(model<5) write(*,'(A,I0)') '  STEOM-eB charged method = ',chargedMethod
   if(model==4) then
     write(*,'(A)') '  Creation-only STEOM-eB with nonlinear neutral amplitudes and bare W_N'
+  else if(model==6) then
+    write(*,'(A,L1)') '  STEOM-eB electronic and bosonic singles, mixed doubles, dressed IP/EA Davidson = ',chargedDavidson
+    write(*,'(A)') '  Forward response (triangular excitation problem)'
   else if(model==5) then
     write(*,'(A,L1)') '  Electronic singles and quasi-boson doubles, bare W_N, dressed IP/EA Davidson = ',chargedDavidson
   else
@@ -60,11 +63,15 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
   allocate(rho(nOrb,nOrb,nS))
   call RGW_excitation_density(nOrb,nC,nO,nR,nS,ERI,xpY,rho)
   deallocate(xpY,xmY)
-  if(model==5) then
+  if(model>=5) then
     allocate(vertex(nAct,nAct,nS),creationOnly(nAct,nAct,nS),scalar(nS),modelPoles(nAct),modelWeights(nAct))
     vertex=sqrt(2d0)*rho(nC+1:nOrb-nR,nC+1:nOrb-nR,:)
-    call STEOM_eB_model5(nAct,nOcc,nS,energies,om,vertex,maxAmpIter,ampTol,ampDIIS,chargedDavidson, &
-                         chargedTolerance,creationOnly,scalar,modelPoles,modelWeights)
+    ! CIS interaction only. The orbital gaps are already in the amplitude denominators.
+    if(model==6) call phRLR_A(1,.false.,nOrb,nC,nO,nV,nR,nS,1d0,0d0*eHF,ERI,aph)
+    allocate(chargedCorrection(nAct,nAct))
+    call STEOM_eB_dressed(nAct,nOcc,nS,energies,om,vertex,maxAmpIter,ampTol,ampDIIS,chargedDavidson, &
+                         chargedTolerance,creationOnly,scalar,modelPoles,modelWeights, &
+                         model==6,aph,chargedCorrection)
     write(*,'(A)') '  Dressed IP/EA roots:   orbital       energy (Eh)   primary weight'
     call report_charged(modelPoles,modelWeights)
   else
@@ -100,8 +107,8 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
   end if
   if(model>=4) then
     do i=1,nS
-      if(model==5) dressing=dressing+scalar(i)*creationOnly(:,:,i)
-      call add_one_body_product(vertex(:,:,i),creationOnly(:,:,i),1d0,model==5.or.chargedMethod==1,.not.iterative)
+      if(model>=5) dressing=dressing+scalar(i)*creationOnly(:,:,i)
+      call add_one_body_product(vertex(:,:,i),creationOnly(:,:,i),1d0,model>=5.or.chargedMethod==1,.not.iterative)
     end do
   else
     call assemble_singles()
@@ -127,6 +134,7 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
     if(spin==1 .and. .not.singlet) cycle
     if(spin==2 .and. .not.triplet) cycle
     if(spin==1) aph=aph+singletShift
+    if(model==6) write(*,'(A,I1)') 'STEOM multiplicity ',2*spin-1
     if(iterative) then
       call creation_spectrum()
     else
