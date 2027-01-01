@@ -140,7 +140,7 @@ Both charged methods use the screening selected by `TDA_W` and the active
 space defined by `nCore` and `nRyd` in `input/molecule`. With method `2`, the
 code assigns the static roots to HF orbitals by overlap weighted by the
 physical-space weight \(1/(1+\lVert r_{Qk}\rVert^2)\) of the lifted root.
-A positive `min_QP_weight` retains neutral pairs whose two parent orbitals
+For models 1–5, a positive `min_QP_weight` retains neutral pairs whose two parent orbitals
 both meet the cutoff. The standalone COT method flag is optional.
 
 #### Model 4 with a creation-only generator
@@ -198,7 +198,7 @@ with Davidson in the charged and neutral problems.
     # STEOM-eB amplitudes: max_iter threshold DIIS feedback
     100 1.e-10 8 T
     # STEOM-eB: TDA singlet triplet Davidson n_roots threshold model min_QP_weight
-    T T T T 16 1.e-8 6 0.0
+    T T T T 16 1.e-8 6 0.500
 
 Use TDA_W = F on the GW row for full dRPA screening. The neutral
 excitation problem is forward only for this model, regardless of the
@@ -213,16 +213,29 @@ the dressed IP and EA blocks and the final one-body operator. The two
 charged couplings are generally different. The printed vacuum shift is
 relative to the starting electron–boson vacuum.
 
-As for model 5, use the COT Davidson controls for the separate charged
-problems. The solver follows HF character, replacing a projected direction
-of norm below 0.001 after orthogonalization by the largest remaining
-direction. After 200 iterations it also uses overlap with the preceding
-Ritz vectors. These numerical choices can change which satellite is
-selected. Inspect the smallest primary singular value and the signed
-spectrum, especially for diffuse bases. A converged eigenpair alone does
-not establish a reliable assignment. Set QUACK_STEOM_VECTORS=1 to print
-real forward right eigenvectors in occupied-major order with energies in
-hartree. The charged method selector and feedback flag do not apply.
+Model 6 applies `min_QP_weight` to the **charged roots** and keeps all
+neutral electronic singles. Omitting the field after `6` selects 0.500.
+Existing inputs ending in `6 0.0` still request the unfiltered calculation.
+Change the last value to `0.500` to enable the recommended selection.
+
+The COT Davidson controls govern the separate IP and EA solves. The solver
+assigns candidates by HF character, checks independence of their primary
+components and uses Ritz overlaps after 200 iterations. For each converged
+unit-norm right eigenvector, the primary weight is the squared norm in the
+one-hole or one-electron space. The table lists all candidates. Only those
+at or above the cutoff enter the transformation.
+
+For each sector, form \(C_P\) and \(C_Q\) from the retained columns. A thin
+SVD gives the minimum-norm amplitudes \(U=C_Q C_P^+\). They reproduce the
+retained charged poles and vanish on the orthogonal complement of the
+retained primary projections. If a sector is empty, its amplitudes are zero.
+Inspect the retained counts and smallest singular value. Large individual
+weights alone do not guarantee independent projections.
+
+Check the signed neutral spectrum for negative or complex roots even with
+the forward response. Set `QUACK_STEOM_VECTORS=1` to print real forward
+right eigenvectors in occupied-major order with energies in hartree.
+The charged method selector and feedback flag do not apply.
 
 #### Model 5 with electronic singles and quasi-boson doubles
 

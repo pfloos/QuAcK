@@ -71,7 +71,7 @@ subroutine R_STEOM_eB(TDA_W,TDA,singlet,triplet,Davidson,nRoots,tolerance,nOrb,n
     allocate(chargedCorrection(nAct,nAct))
     call STEOM_eB_dressed(nAct,nOcc,nS,energies,om,vertex,maxAmpIter,ampTol,ampDIIS,chargedDavidson, &
                          chargedTolerance,creationOnly,scalar,modelPoles,modelWeights, &
-                         model==6,aph,chargedCorrection)
+                         model==6,aph,chargedCorrection,minQPWeight)
     write(*,'(A)') '  Dressed IP/EA roots:   orbital       energy (Eh)   primary weight'
     call report_charged(modelPoles,modelWeights)
   else
@@ -262,6 +262,11 @@ contains
     do q=1,nAct
       write(*,'(22X,I9,2F17.8)') nC+q,poles(q),weights(q)
     end do
+    ! Model 6 selects charged columns before normalization, retaining all singles.
+    if(model==6) then
+      write(*,'(A,F7.3,A,I0)') '  Charged weight cutoff = ',minQPWeight,', neutral singles = ',nS
+      return
+    end if
     if(minQPWeight > 0d0) then
       block
         logical :: keep(nS)

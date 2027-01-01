@@ -39,5 +39,7 @@
 # STEOM-eB amplitudes: max_iter threshold DIIS feedback (models 4-6, feedback only for 4)
                        100      1.0e-10   8    T
 # Model 6 = STEOM-eB (electronic and bosonic singles, mixed doubles, forward response)
+# Model 6 example: T T T T 16 1.0e-8 6 0.500  (charged roots only, all neutral singles)
+# Omit the weight after 6 for 0.500. Explicit 0.0 disables selection.
 # STEOM-eB: TDA singlet triplet Davidson n_roots threshold model min_QP_weight generator linear_1b order_1b order_2b transform_WN conversion_roots
             F   T       T       F        5       1.0e-8   1     0.0           1         1         1        1        F            0

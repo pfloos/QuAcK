@@ -1,5 +1,5 @@
 subroutine STEOM_eB_dressed(n,no,ns,e,omega,vertex,maxIter,tol,maxDIIS,davidson,qpTol,creation,scalar, &
-                            poles,weights,displace,kernel,potential)
+                            poles,weights,displace,kernel,potential,minQPWeight)
 ! Models 5 and 6 share the electronic equations. Model 6 includes the CIS
 ! interaction and eliminates the bosonic singles at each electronic iteration.
 ! Neutral T1 + one-pair/one-boson T2, followed by separate dressed IP and EA
@@ -15,7 +15,7 @@ subroutine STEOM_eB_dressed(n,no,ns,e,omega,vertex,maxIter,tol,maxDIIS,davidson,
   integer,allocatable :: piv(:)
   integer :: info
   double precision :: bosonResidual
-  double precision,intent(in) :: e(n),omega(ns),tol,qpTol
+  double precision,intent(in) :: e(n),omega(ns),tol,qpTol,minQPWeight
   double precision,intent(inout) :: vertex(n,n,ns)
   double precision,intent(out) :: creation(n,n,ns),scalar(ns),poles(n),weights(n)
   integer :: nv,v,k,i,iter,depth,length,history
@@ -168,7 +168,7 @@ contains
         if(.not.displace) coupling(j,j,mu,2)=coupling(j,j,mu,1)
       end do
     end do
-    call STEOM_eB_sector(ip,displace,davidson,qpTol,np,ns,other,ref,pp,coupling,bath,a,b,energy,weight,graph)
+    call STEOM_eB_sector(ip,displace,davidson,qpTol,np,ns,other,ref,pp,coupling,bath,a,b,energy,weight,graph,minQPWeight)
     do mu=1,ns
       if(ip) then
         creation(:no,:no,mu)=-transpose(graph(:,mu,:))
@@ -179,14 +179,14 @@ contains
   end subroutine
 end subroutine
 
-subroutine STEOM_eB_sector(ip,displace,davidson,tol,np,ns,nr,ref,pp,coupling,bath,a,b,energy,weight,graph)
+subroutine STEOM_eB_sector(ip,displace,davidson,tol,np,ns,nr,ref,pp,coupling,bath,a,b,energy,weight,graph,minQPWeight)
 ! One nonsymmetric sector. The secondary index is (orbital,mode), orbital fastest.
 ! H_QQ X = H_PP X + X bath - sign * A (B^T vec(X)).
   use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
   implicit none
   logical,intent(in) :: ip,displace,davidson
   integer,intent(in) :: np,ns,nr
-  double precision,intent(in) :: tol,ref(np),pp(np,np),coupling(np,np,ns,2),bath(ns,ns),a(np*ns,nr),b(np*ns,nr)
+  double precision,intent(in) :: minQPWeight,tol,ref(np),pp(np,np),coupling(np,np,ns,2),bath(ns,ns),a(np*ns,nr),b(np*ns,nr)
   double precision,intent(out) :: energy(np),weight(np),graph(np*ns,np)
   integer,parameter :: followAfter=200
   integer :: maxSteps
@@ -331,9 +331,14 @@ subroutine STEOM_eB_sector(ip,displace,davidson,tol,np,ns,nr,ref,pp,coupling,bat
   if(residual>tol) error stop 'STEOM-eB charged roots complex or unconverged'
   deallocate(basis,images,h,vr,err)
   weight=sum(roots(:np,:)**2,dim=1)
+  if(displace) then
+    call projected_amplitudes()
+    return
+  end if
+
+  ! Model 5 still uses all charged candidates and filters neutral pairs later.
   physical=roots(:np,:)
   call dgesvd('N','N',np,np,physical,np,sv,dummy,1,dummy,1,work,size(work),info)
-  if(displace) write(*,'(3A,ES12.4)') '  STEOM-eB ',name,' smallest primary singular value = ',sv(np)
   if(info/=0.or.sv(np)<1d-10.or.sv(1)>1d10*sv(np)) error stop 'Singular STEOM-eB primary projection'
   physical=transpose(roots(:np,:))
   rhs=transpose(roots(np+1:,:))
@@ -342,6 +347,39 @@ subroutine STEOM_eB_sector(ip,displace,davidson,tol,np,ns,nr,ref,pp,coupling,bat
   graph=transpose(rhs)
 
 contains
+  subroutine projected_amplitudes()
+    ! For model 6, Z is the squared P norm of a normalized right eigenvector.
+    ! Keep the original P basis. Only the number of columns of C changes.
+    integer :: j,k,nkeep
+    double precision,allocatable :: u(:,:),vt(:,:),tmp(:,:)
+
+    nkeep=count(weight>=minQPWeight)
+    write(*,'(3A,I0,A,I0)') '  STEOM-eB ',name,' retained charged roots = ',nkeep,' / ',np
+    graph=0d0
+    if(nkeep==0) return
+    k=0
+    do j=1,np
+      if(weight(j)<minQPWeight) cycle
+      k=k+1
+      if(k/=j) roots(:,k)=roots(:,j)
+    end do
+
+    ! C_P = U diag(sv) V^T. The minimum-norm extension C_Q C_P^+
+    ! reproduces the retained poles and vanishes on the orthogonal complement.
+    allocate(u(np,nkeep),vt(nkeep,nkeep),tmp(nq,nkeep))
+    physical(:,:nkeep)=roots(:np,:nkeep)
+    call dgesvd('S','S',np,nkeep,physical,np,sv,u,np,vt,nkeep,work,size(work),info)
+    if(info/=0) error stop 'STEOM-eB primary SVD failed'
+    write(*,'(3A,ES12.4)') '  STEOM-eB ',name,' smallest primary singular value = ',sv(nkeep)
+    if(sv(nkeep)<1d-10.or.sv(1)>1d10*sv(nkeep)) error stop 'Dependent STEOM-eB retained primary projections'
+    do j=1,nkeep
+      u(:,j)=u(:,j)/sv(j)
+    end do
+    call dgemm('N','T',nq,nkeep,nkeep,1d0,roots(np+1,1),n,vt,nkeep,0d0,tmp,nq)
+    call dgemm('N','T',nq,np,nkeep,1d0,tmp,nq,u,np,0d0,graph,nq)
+    if(.not.all(ieee_is_finite(graph))) error stop 'Nonfinite STEOM-eB projected amplitudes'
+  end subroutine projected_amplitudes
+
   subroutine apply(x,y)
     double precision,intent(in),target :: x(n)
     double precision,intent(out),target :: y(n)

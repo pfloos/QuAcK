@@ -125,6 +125,8 @@ contains
     read(line,*,iostat=status) flags,nRoots,tolerance,model
     if(status /= 0 .and. status /= iostat_end) error stop 'Expected STEOM-eB model 1, 2, 3 (custom), 4, 5 or 6'
     if(status == iostat_end .and. model/=3) return
+    ! Explicit zero requests the unfiltered charged transformation.
+    if(model==6) minQPWeight=0.5d0
     read(line,*,iostat=status) flags,nRoots,tolerance,model,minQPWeight
     if(status /= 0 .and. status /= iostat_end) error stop 'Invalid STEOM-eB minimum QP weight'
     ! Only model 3 reads the generator and kernel fields.

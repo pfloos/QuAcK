@@ -227,6 +227,30 @@ def check_model5_water(directory):
                 np.testing.assert_allclose(energies, expected, atol=2e-6, rtol=0)
 
 
+def check_model6_selection(directory):
+    """Reuse the water integrals. A high cutoff exercises both rectangular projections."""
+    env = dict(os.environ, QUACK_ROOT=str(ROOT), OMP_NUM_THREADS="1")
+    template = (directory / "input/options").read_text()
+    for cutoff, counts, expected in [
+        ("", (5, 8), [7.602013, 8.433044]),
+        ("0.0", (5, 8), [7.602013, 8.433044]),
+        ("0.900", (3, 6), [7.604165, 8.433109]),
+        ("1.0", (0, 0), [9.557215, 10.441048]),
+    ]:
+        for solver in ("F", "T"):
+            options = input_row(template, "# COT:", f"{solver} F 1e-10 64 1e-6 5 0 F 500")
+            options = input_row(options, "# STEOM-eB:", f"T T T {solver} 8 1e-8 6 {cutoff}")
+            (directory / "input/options").write_text(options)
+            out = subprocess.check_output([ROOT / "bin/QuAcK", directory], env=env, text=True)
+            assert f"IP retained charged roots = {counts[0]} / 5" in out
+            assert f"EA retained charged roots = {counts[1]} / 8" in out
+            assert "neutral singles = 40" in out
+            weight = float(re.search(r"Charged weight cutoff =\s+([.\d]+)", out)[1])
+            assert weight == float(cutoff or "0.500")
+            first = re.findall(r"\|\s+1\s+\|\s+[.\d]+\s+\|\s+([.\d]+)\s+\|", out)
+            np.testing.assert_allclose(np.array(first, float), expected, atol=2.e-5, rtol=0)
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         run_case(Path(tmp)/"h2", "H 0 0 0\nH 0 0 .74", 0,
@@ -251,3 +275,4 @@ if __name__ == "__main__":
         for model in (5, 6):
             check_dressed(Path(tmp)/"heh", model)
         check_model5_water(Path(tmp)/"water")
+        check_model6_selection(Path(tmp)/"water")
